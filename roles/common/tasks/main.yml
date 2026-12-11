@@ -15,8 +15,9 @@
 
 - name: Garantir pacotes básicos
   ansible.builtin.apt:
-    name: 
+    name:
       - git
       - curl
     state: present
     update_cache: true
+    cache_valid_time: 3600

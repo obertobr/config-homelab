@@ -4,6 +4,7 @@
     name: samba
     state: present
     update_cache: true
+    cache_valid_time: 3600
 
 - name: Verificar usuários existentes no Samba
   ansible.builtin.command:
