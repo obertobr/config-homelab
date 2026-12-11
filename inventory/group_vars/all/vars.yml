@@ -2,6 +2,7 @@
 homelab_hostname: homelab
 homelab_domain: homelab.local
 homelab_timezone: America/Sao_Paulo
+homelab_storage_label: homelab-disk
 
 homelab_groups:
   - geral

@@ -6,6 +6,33 @@
     update_cache: true
     cache_valid_time: 3600
 
+- name: Verificar partição de armazenamento por LABEL
+  ansible.builtin.command:
+    cmd: "blkid -L {{ homelab_storage_label | default('homelab-disk') }}"
+  register: homelab_storage_device
+  changed_when: false
+  failed_when: false
+
+- name: Preparar disco secundário caso não exista LABEL configurado
+  ansible.builtin.include_tasks: prepare_disk.yml
+  when: homelab_storage_device.rc != 0
+
+- name: Detectar sistema de arquivos da partição de armazenamento
+  ansible.builtin.command:
+    cmd: "blkid -s TYPE -o value {{ homelab_storage_device.stdout | trim }}"
+  register: homelab_storage_fstype
+  changed_when: false
+  when: homelab_storage_device.rc == 0
+
+- name: Montar armazenamento por LABEL
+  ansible.posix.mount:
+    path: /mnt/disk
+    src: "LABEL={{ homelab_storage_label | default('homelab-disk') }}"
+    fstype: "{{ (homelab_storage_fstype.stdout | trim) | default('ext4', true) }}"
+    opts: defaults,nofail
+    state: mounted
+  when: homelab_storage_device.rc == 0
+
 - name: Garantir diretório principal do armazenamento
   ansible.builtin.file:
     path: /mnt/disk

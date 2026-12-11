@@ -1,0 +1,119 @@
+---
+- name: Listar discos secundários disponíveis para armazenamento
+  ansible.builtin.shell: |
+    PATH="$PATH:/usr/sbin:/sbin"
+    declare -A PROTECTED=()
+    while IFS= read -r src; do
+      [[ "$src" == /dev/* ]] || continue
+      while IFS= read -r pk; do
+        [[ -n "$pk" ]] && PROTECTED["$pk"]=1
+      done < <(lsblk -slnpo NAME,TYPE "$src" 2>/dev/null | awk '$2 == "disk" {print $1}')
+    done < <(
+      {
+        findmnt -nr -o SOURCE 2>/dev/null || true
+        swapon --noheadings --raw --show=NAME 2>/dev/null || true
+      } | sort -u
+    )
+    while IFS= read -r dev; do
+      [[ "$dev" =~ ^/dev/(loop|zram|ram|sr) ]] && continue
+      [[ -n "${PROTECTED[$dev]:-}" ]] && continue
+      info="$(lsblk -dn -o NAME,SIZE,MODEL,TRAN "$dev" 2>/dev/null | tr -s ' ')"
+      printf '%s|%s\n' "$dev" "$info"
+    done < <(lsblk -lnpo NAME,TYPE | awk '$2 == "disk" {print $1}')
+  args:
+    executable: /bin/bash
+  register: homelab_candidate_disks_raw
+  changed_when: false
+
+- name: Estruturar lista de discos candidatos
+  ansible.builtin.set_fact:
+    homelab_candidate_disks: "{{ homelab_candidate_disks_raw.stdout_lines | map('split', '|', 1) | list }}"
+
+- name: Coletar visão geral dos discos para exibição
+  ansible.builtin.command:
+    cmd: lsblk -f
+  register: homelab_lsblk_overview
+  changed_when: false
+  when: homelab_candidate_disks | length > 0
+
+- name: Selecionar disco secundário para preparar
+  ansible.builtin.pause:
+    prompt: |
+      Nenhum disco com LABEL={{ homelab_storage_label | default('homelab-disk') }} foi encontrado.
+
+      Discos atuais:
+      {{ homelab_lsblk_overview.stdout }}
+
+      Discos secundários disponíveis (não montados):
+      {% for d in homelab_candidate_disks %}
+        {{ loop.index }}) {{ d[1] | default(d[0]) }}
+      {% endfor %}
+        0) Pular (não formatar nenhum disco agora)
+
+      Digite o número do disco desejado (padrão 0)
+  register: homelab_disk_choice_raw
+  when: homelab_candidate_disks | length > 0
+
+- name: Validar disco escolhido
+  ansible.builtin.set_fact:
+    homelab_selected_disk: >-
+      {{
+        homelab_candidate_disks[(homelab_disk_choice_raw.user_input | default('') | trim | int) - 1]
+        if (
+          (homelab_disk_choice_raw.user_input | default('') | trim) is match('^[0-9]+$')
+          and (homelab_disk_choice_raw.user_input | default('') | trim | int) >= 1
+          and (homelab_disk_choice_raw.user_input | default('') | trim | int) <= (homelab_candidate_disks | length)
+        )
+        else []
+      }}
+  when: homelab_candidate_disks | length > 0
+
+- name: Confirmar formatação do disco selecionado
+  ansible.builtin.pause:
+    prompt: |
+      ATENÇÃO: TODOS os dados de {{ homelab_selected_disk[0] }} ({{ homelab_selected_disk[1] | default(homelab_selected_disk[0]) }}) serão apagados!
+      Será criada uma partição GPT formatada em ext4 com LABEL={{ homelab_storage_label | default('homelab-disk') }}.
+
+      Digite '{{ homelab_selected_disk[0] | basename }}' para confirmar (ou Enter para cancelar)
+  register: homelab_disk_confirm
+  when:
+    - homelab_candidate_disks | length > 0
+    - homelab_selected_disk | length > 0
+
+- name: Particionar e formatar disco selecionado
+  ansible.builtin.shell: |
+    set -euo pipefail
+    PATH="$PATH:/usr/sbin:/sbin"
+    TARGET_DISK="{{ homelab_selected_disk[0] }}"
+    LABEL="{{ homelab_storage_label | default('homelab-disk') }}"
+    wipefs -a "$TARGET_DISK"
+    printf 'label: gpt\n, , L\n' | sfdisk "$TARGET_DISK"
+    udevadm settle
+    TARGET_PART="$(lsblk -lnpo NAME,TYPE "$TARGET_DISK" | awk '$2 == "part" {print $1; exit}')"
+    if [[ -z "$TARGET_PART" ]]; then
+      echo "Não foi possível identificar a partição criada em $TARGET_DISK." >&2
+      exit 1
+    fi
+    mkfs.ext4 -F -L "$LABEL" "$TARGET_PART"
+  args:
+    executable: /bin/bash
+  when:
+    - homelab_candidate_disks | length > 0
+    - homelab_selected_disk | length > 0
+    - (homelab_disk_confirm.user_input | default('') | trim) == (homelab_selected_disk[0] | basename)
+
+- name: Revalidar partição de armazenamento por LABEL
+  ansible.builtin.command:
+    cmd: "blkid -L {{ homelab_storage_label | default('homelab-disk') }}"
+  register: homelab_storage_device_recheck
+  changed_when: false
+  failed_when: false
+  when:
+    - homelab_candidate_disks | length > 0
+    - homelab_selected_disk | length > 0
+    - (homelab_disk_confirm.user_input | default('') | trim) == (homelab_selected_disk[0] | basename)
+
+- name: Atualizar dispositivo de armazenamento detectado
+  ansible.builtin.set_fact:
+    homelab_storage_device: "{{ homelab_storage_device_recheck }}"
+  when: homelab_storage_device_recheck is not skipped
