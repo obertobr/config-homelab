@@ -1,0 +1,21 @@
+services:
+  jellyfin:
+    image: jellyfin/jellyfin:latest
+    container_name: jellyfin
+    user: "{{ homelab_media_uid.stdout | trim }}:{{ homelab_media_gid.stdout | trim }}"
+{% if homelab_dri_render.stat.exists %}
+    group_add:
+      - "{{ homelab_dri_render_gid.stdout | trim }}"
+    devices:
+      - /dev/dri:/dev/dri
+{% endif %}
+    ports:
+      - "8096:8096"
+      - "7359:7359/udp"
+    volumes:
+      - {{ homelab_docker_dir | default('/opt/homelab') }}/jellyfin/config:/config
+      - {{ homelab_docker_dir | default('/opt/homelab') }}/jellyfin/cache:/cache
+      - /mnt/disk/midia:/media:ro
+    environment:
+      - TZ={{ homelab_timezone | default('America/Sao_Paulo') }}
+    restart: unless-stopped

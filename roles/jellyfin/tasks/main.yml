@@ -1,0 +1,67 @@
+---
+- name: Aumentar limite de watches do inotify para monitoramento de mídia
+  ansible.posix.sysctl:
+    name: fs.inotify.max_user_watches
+    value: "524288"
+    sysctl_file: /etc/sysctl.d/99-homelab-inotify.conf
+    state: present
+    reload: true
+
+- name: Obter UID do usuário media
+  ansible.builtin.command:
+    cmd: id -u media
+  register: homelab_media_uid
+  changed_when: false
+
+- name: Obter GID do usuário media
+  ansible.builtin.command:
+    cmd: id -g media
+  register: homelab_media_gid
+  changed_when: false
+
+- name: Garantir diretório base do Jellyfin
+  ansible.builtin.file:
+    path: "{{ homelab_docker_dir | default('/opt/homelab') }}/jellyfin"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Garantir diretórios persistentes do Jellyfin
+  ansible.builtin.file:
+    path: "{{ homelab_docker_dir | default('/opt/homelab') }}/jellyfin/{{ item }}"
+    state: directory
+    owner: media
+    group: midia
+    mode: "0750"
+  loop:
+    - config
+    - cache
+
+- name: Verificar dispositivo DRI para aceleração de vídeo
+  ansible.builtin.stat:
+    path: /dev/dri/renderD128
+  register: homelab_dri_render
+
+- name: Obter GID do dispositivo DRI
+  ansible.builtin.command:
+    cmd: stat -c %g /dev/dri/renderD128
+  register: homelab_dri_render_gid
+  changed_when: false
+  when: homelab_dri_render.stat.exists
+
+- name: Configurar Docker Compose do Jellyfin
+  ansible.builtin.template:
+    src: docker-compose.yml.j2
+    dest: "{{ homelab_docker_dir | default('/opt/homelab') }}/jellyfin/docker-compose.yml"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Garantir que o container do Jellyfin esteja ativo
+  community.docker.docker_compose_v2:
+    project_src: "{{ homelab_docker_dir | default('/opt/homelab') }}/jellyfin"
+    state: present
+
+- name: Configurar assistente inicial e biblioteca do Jellyfin
+  ansible.builtin.include_tasks: configure.yml

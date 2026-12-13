@@ -1,0 +1,96 @@
+---
+- name: Aguardar API do Jellyfin responder
+  ansible.builtin.uri:
+    url: http://127.0.0.1:8096/System/Info/Public
+    return_content: true
+  register: homelab_jellyfin_public_info
+  until: homelab_jellyfin_public_info.status == 200
+  retries: 15
+  delay: 2
+  changed_when: false
+
+- name: Configurar idioma e país iniciais do Jellyfin
+  ansible.builtin.uri:
+    url: http://127.0.0.1:8096/Startup/Configuration
+    method: POST
+    body_format: json
+    body:
+      ServerName: "{{ homelab_hostname | default('homelab') }}"
+      UICulture: pt-BR
+      MetadataCountryCode: BR
+      PreferredMetadataLanguage: pt
+    status_code: [200, 204]
+  changed_when: true
+  when: not (homelab_jellyfin_public_info.json.StartupWizardCompleted | bool)
+
+- name: Configurar usuário administrador inicial do Jellyfin
+  ansible.builtin.uri:
+    url: http://127.0.0.1:8096/Startup/User
+    method: POST
+    body_format: json
+    body:
+      Name: "{{ homelab_jellyfin_admin_user | default('obertobr') }}"
+      Password: "{{ samba_passwords[homelab_jellyfin_admin_user | default('obertobr')] }}"
+    status_code: [200, 204]
+  changed_when: true
+  when: not (homelab_jellyfin_public_info.json.StartupWizardCompleted | bool)
+  no_log: true
+
+- name: Concluir assistente inicial do Jellyfin
+  ansible.builtin.uri:
+    url: http://127.0.0.1:8096/Startup/Complete
+    method: POST
+    status_code: [200, 204]
+  changed_when: true
+  when: not (homelab_jellyfin_public_info.json.StartupWizardCompleted | bool)
+
+- name: Autenticar na API do Jellyfin
+  ansible.builtin.uri:
+    url: http://127.0.0.1:8096/Users/AuthenticateByName
+    method: POST
+    headers:
+      Authorization: 'MediaBrowser Client="Ansible", Device="Homelab", DeviceId="ansible-homelab", Version="1.0"'
+    body_format: json
+    body:
+      Username: "{{ homelab_jellyfin_admin_user | default('obertobr') }}"
+      Pw: "{{ samba_passwords[homelab_jellyfin_admin_user | default('obertobr')] }}"
+    status_code: [200, 401]
+  register: homelab_jellyfin_auth
+  changed_when: false
+  no_log: true
+
+- name: Verificar bibliotecas existentes no Jellyfin
+  ansible.builtin.uri:
+    url: http://127.0.0.1:8096/Library/VirtualFolders
+    headers:
+      Authorization: 'MediaBrowser Token="{{ homelab_jellyfin_auth.json.AccessToken }}"'
+    return_content: true
+  register: homelab_jellyfin_libraries
+  changed_when: false
+  when: homelab_jellyfin_auth.status == 200
+
+- name: Garantir biblioteca Midia com monitoramento em tempo real
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:8096/Library/VirtualFolders?name=Midia&refreshLibrary=true"
+    method: POST
+    headers:
+      Authorization: 'MediaBrowser Token="{{ homelab_jellyfin_auth.json.AccessToken }}"'
+    body_format: json
+    body:
+      LibraryOptions:
+        EnableRealtimeMonitor: true
+        PathInfos:
+          - Path: /media
+    status_code: [200, 204]
+  changed_when: true
+  when:
+    - homelab_jellyfin_auth.status == 200
+    - >-
+      (
+        homelab_jellyfin_libraries.json
+        | map(attribute='Locations')
+        | flatten
+        | select('equalto', '/media')
+        | list
+        | length
+      ) == 0
