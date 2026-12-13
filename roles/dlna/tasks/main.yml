@@ -1,0 +1,71 @@
+---
+- name: Garantir que o MiniDLNA esteja instalado
+  ansible.builtin.apt:
+    name: minidlna
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Garantir diretório de override do serviço MiniDLNA
+  ansible.builtin.file:
+    path: /etc/systemd/system/minidlna.service.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Configurar usuário de execução do serviço MiniDLNA
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/minidlna.service.d/override.conf
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      [Service]
+      User=media
+      Group=midia
+  notify: Reiniciar MiniDLNA
+
+- name: Garantir diretórios do MiniDLNA
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: media
+    group: midia
+    mode: "0750"
+  loop:
+    - /var/cache/minidlna
+    - /var/log/minidlna
+
+- name: Garantir propriedade dos arquivos do MiniDLNA para o usuário media
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: media
+    group: midia
+    recurse: true
+  loop:
+    - /var/cache/minidlna
+    - /var/log/minidlna
+
+- name: Configurar rotação de logs do MiniDLNA para o usuário media
+  ansible.builtin.lineinfile:
+    path: /etc/logrotate.d/minidlna
+    regexp: '^\s*create\s+'
+    line: "\tcreate 0644 media midia"
+
+- name: Configurar MiniDLNA
+  ansible.builtin.template:
+    src: minidlna.conf.j2
+    dest: /etc/minidlna.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reiniciar MiniDLNA
+
+- name: Garantir que o MiniDLNA esteja ativo
+  ansible.builtin.systemd_service:
+    name: minidlna
+    daemon_reload: true
+    state: started
+    enabled: true

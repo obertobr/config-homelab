@@ -1,0 +1,6 @@
+---
+- name: Reiniciar MiniDLNA
+  ansible.builtin.systemd_service:
+    name: minidlna
+    daemon_reload: true
+    state: restarted
