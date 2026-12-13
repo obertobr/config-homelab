@@ -1,0 +1,89 @@
+---
+- name: Garantir dependências de repositório APT para o Docker
+  ansible.builtin.apt:
+    name:
+      - ca-certificates
+      - python3-debian
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Garantir diretório de chaves APT
+  ansible.builtin.file:
+    path: /etc/apt/keyrings
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Baixar chave GPG oficial do Docker
+  ansible.builtin.get_url:
+    url: https://download.docker.com/linux/debian/gpg
+    dest: /etc/apt/keyrings/docker.asc
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Detectar arquitetura do sistema para o repositório Docker
+  ansible.builtin.command:
+    cmd: dpkg --print-architecture
+  register: homelab_dpkg_arch
+  changed_when: false
+
+- name: Configurar repositório oficial do Docker
+  ansible.builtin.deb822_repository:
+    name: docker
+    types: deb
+    uris: https://download.docker.com/linux/debian
+    suites: "{{ ansible_facts['distribution_release'] }}"
+    components: stable
+    architectures: "{{ homelab_dpkg_arch.stdout | trim }}"
+    signed_by: /etc/apt/keyrings/docker.asc
+    state: present
+  register: homelab_docker_repo
+
+- name: Instalar Docker Engine e Docker Compose
+  ansible.builtin.apt:
+    name:
+      - docker-ce
+      - docker-ce-cli
+      - containerd.io
+      - docker-buildx-plugin
+      - docker-compose-plugin
+    state: present
+    update_cache: true
+    cache_valid_time: "{{ 0 if homelab_docker_repo.changed else 3600 }}"
+
+- name: Garantir diretório de configuração do Docker
+  ansible.builtin.file:
+    path: /etc/docker
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Configurar daemon do Docker
+  ansible.builtin.template:
+    src: daemon.json.j2
+    dest: /etc/docker/daemon.json
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reiniciar Docker
+
+- name: Garantir diretório base dos stacks Docker
+  ansible.builtin.file:
+    path: "{{ homelab_docker_dir | default('/opt/homelab') }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Garantir que o Docker e o containerd estejam ativos
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    state: started
+    enabled: true
+  loop:
+    - containerd
+    - docker
