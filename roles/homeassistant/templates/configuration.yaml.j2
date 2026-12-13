@@ -1,0 +1,20 @@
+default_config:
+
+homeassistant:
+  name: {{ homelab_hostname | default('homelab') }}
+  time_zone: {{ homelab_timezone | default('America/Sao_Paulo') }}
+  unit_system: metric
+  country: BR
+
+http:
+  use_x_forwarded_for: true
+  trusted_proxies:
+    - 127.0.0.1
+    - ::1
+
+frontend:
+  themes: !include_dir_merge_named themes
+
+automation: !include automations.yaml
+script: !include scripts.yaml
+scene: !include scenes.yaml

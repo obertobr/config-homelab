@@ -1,0 +1,50 @@
+---
+- name: Garantir diretórios do Home Assistant
+  ansible.builtin.file:
+    path: "{{ homelab_docker_dir | default('/opt/homelab') }}/homeassistant/{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - ""
+    - config
+    - config/themes
+
+- name: Garantir arquivos auxiliares de inclusão do Home Assistant
+  ansible.builtin.copy:
+    dest: "{{ homelab_docker_dir | default('/opt/homelab') }}/homeassistant/config/{{ item.name }}"
+    content: "{{ item.content }}"
+    owner: root
+    group: root
+    mode: "0644"
+    force: false
+  loop:
+    - name: automations.yaml
+      content: "[]\n"
+    - name: scripts.yaml
+      content: "{}\n"
+    - name: scenes.yaml
+      content: "[]\n"
+
+- name: Configurar configuration.yaml do Home Assistant
+  ansible.builtin.template:
+    src: configuration.yaml.j2
+    dest: "{{ homelab_docker_dir | default('/opt/homelab') }}/homeassistant/config/configuration.yaml"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reiniciar Home Assistant
+
+- name: Configurar Docker Compose do Home Assistant
+  ansible.builtin.template:
+    src: docker-compose.yml.j2
+    dest: "{{ homelab_docker_dir | default('/opt/homelab') }}/homeassistant/docker-compose.yml"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Garantir que o container do Home Assistant esteja ativo
+  community.docker.docker_compose_v2:
+    project_src: "{{ homelab_docker_dir | default('/opt/homelab') }}/homeassistant"
+    state: present

@@ -1,0 +1,11 @@
+services:
+  homeassistant:
+    image: ghcr.io/home-assistant/home-assistant:stable
+    container_name: homeassistant
+    network_mode: host
+    volumes:
+      - {{ homelab_docker_dir | default('/opt/homelab') }}/homeassistant/config:/config
+      - /etc/localtime:/etc/localtime:ro
+    environment:
+      - TZ={{ homelab_timezone | default('America/Sao_Paulo') }}
+    restart: unless-stopped
