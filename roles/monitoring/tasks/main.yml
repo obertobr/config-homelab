@@ -1,0 +1,19 @@
+---
+- name: Instalar Cockpit, suporte de armazenamento e sensores
+  ansible.builtin.apt:
+    name:
+      - cockpit
+      - cockpit-storaged
+      - lm-sensors
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Garantir que o socket do Cockpit esteja ativo
+  ansible.builtin.systemd_service:
+    name: cockpit.socket
+    state: started
+    enabled: true
+
+- name: Configurar Beszel Hub e Agent
+  ansible.builtin.include_tasks: beszel.yml

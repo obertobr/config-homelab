@@ -1,0 +1,133 @@
+---
+- name: Garantir diretórios do monitoramento Beszel
+  ansible.builtin.file:
+    path: "{{ homelab_docker_dir | default('/opt/homelab') }}/monitoring/{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - ""
+    - beszel_data
+    - beszel_socket
+    - beszel_agent_data
+
+- name: Detectar dispositivo montado em /mnt/disk para monitoramento
+  ansible.builtin.command:
+    cmd: findmnt -n -o SOURCE /mnt/disk
+  register: homelab_monitoring_disk_src
+  changed_when: false
+  failed_when: false
+
+- name: Verificar se o Beszel Hub já está respondendo
+  ansible.builtin.uri:
+    url: http://127.0.0.1:8090/api/health
+    status_code: [200]
+  register: homelab_beszel_health
+  changed_when: false
+  failed_when: false
+
+- name: Configurar Docker Compose inicial do Beszel Hub
+  ansible.builtin.template:
+    src: docker-compose.yml.j2
+    dest: "{{ homelab_docker_dir | default('/opt/homelab') }}/monitoring/docker-compose.yml"
+    owner: root
+    group: root
+    mode: "0600"
+  vars:
+    homelab_beszel_agent_enabled: false
+  when: (homelab_beszel_health.status | default(0)) != 200
+  no_log: true
+
+- name: Subir Beszel Hub inicial
+  community.docker.docker_compose_v2:
+    project_src: "{{ homelab_docker_dir | default('/opt/homelab') }}/monitoring"
+    state: present
+  when: (homelab_beszel_health.status | default(0)) != 200
+
+- name: Aguardar API do Beszel Hub responder
+  ansible.builtin.uri:
+    url: http://127.0.0.1:8090/api/health
+    status_code: 200
+  register: homelab_beszel_ready
+  until: homelab_beszel_ready.status == 200
+  retries: 15
+  delay: 2
+  changed_when: false
+
+- name: Autenticar na API do Beszel Hub
+  ansible.builtin.uri:
+    url: http://127.0.0.1:8090/api/collections/users/auth-with-password
+    method: POST
+    body_format: json
+    body:
+      identity: "{{ homelab_beszel_email | default('obertobr@' + (homelab_domain | default('homelab.local'))) }}"
+      password: "{{ samba_passwords[homelab_beszel_user | default('obertobr')] }}"
+    status_code: [200, 400]
+  register: homelab_beszel_auth
+  changed_when: false
+  no_log: true
+
+- name: Obter chave pública do Beszel Hub
+  ansible.builtin.uri:
+    url: http://127.0.0.1:8090/api/beszel/getkey
+    headers:
+      Authorization: "{{ homelab_beszel_auth.json.token }}"
+    return_content: true
+  register: homelab_beszel_key_resp
+  changed_when: false
+  when: homelab_beszel_auth.status == 200
+
+- name: Verificar sistemas cadastrados no Beszel Hub
+  ansible.builtin.uri:
+    url: http://127.0.0.1:8090/api/collections/systems/records
+    headers:
+      Authorization: "{{ homelab_beszel_auth.json.token }}"
+    return_content: true
+  register: homelab_beszel_systems
+  changed_when: false
+  when: homelab_beszel_auth.status == 200
+
+- name: Cadastrar servidor homelab no Beszel Hub
+  ansible.builtin.uri:
+    url: http://127.0.0.1:8090/api/collections/systems/records
+    method: POST
+    headers:
+      Authorization: "{{ homelab_beszel_auth.json.token }}"
+    body_format: json
+    body:
+      name: "{{ homelab_hostname | default('homelab') }}"
+      host: /beszel_socket/beszel.sock
+      port: "45876"
+      users:
+        - "{{ homelab_beszel_auth.json.record.id }}"
+    status_code: [200]
+  changed_when: true
+  when:
+    - homelab_beszel_auth.status == 200
+    - >-
+      (
+        homelab_beszel_systems.json['items']
+        | selectattr('name', 'equalto', homelab_hostname | default('homelab'))
+        | list
+        | length
+      ) == 0
+
+- name: Configurar Docker Compose completo do Beszel Hub e Agent
+  ansible.builtin.template:
+    src: docker-compose.yml.j2
+    dest: "{{ homelab_docker_dir | default('/opt/homelab') }}/monitoring/docker-compose.yml"
+    owner: root
+    group: root
+    mode: "0600"
+  vars:
+    homelab_beszel_agent_enabled: true
+    homelab_beszel_key: "{{ homelab_beszel_key_resp.json['key'] }}"
+  when: homelab_beszel_auth.status == 200
+  no_log: true
+
+- name: Garantir que Beszel Hub e Agent estejam ativos
+  community.docker.docker_compose_v2:
+    project_src: "{{ homelab_docker_dir | default('/opt/homelab') }}/monitoring"
+    state: present
+  when: homelab_beszel_auth.status == 200

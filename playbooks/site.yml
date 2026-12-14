@@ -12,3 +12,4 @@
     - docker
     - jellyfin
     - homeassistant
+    - monitoring
