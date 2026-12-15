@@ -1,0 +1,127 @@
+---
+- name: Desativar suspensão e hibernação automáticas
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    masked: true
+  loop:
+    - sleep.target
+    - suspend.target
+    - hibernate.target
+    - hybrid-sleep.target
+
+- name: Instalar systemd-zram-generator
+  ansible.builtin.apt:
+    name: systemd-zram-generator
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Configurar zram
+  ansible.builtin.template:
+    src: zram-generator.conf.j2
+    dest: /etc/systemd/zram-generator.conf
+    owner: root
+    group: root
+    mode: "0644"
+  register: homelab_zram_conf
+
+- name: Verificar se o swap em zram está ativo
+  ansible.builtin.command:
+    cmd: systemctl is-active dev-zram0.swap
+  register: homelab_zram_active
+  changed_when: false
+  failed_when: false
+
+- name: Aplicar e ativar swap em zram
+  ansible.builtin.shell: |
+    set -euo pipefail
+    systemctl stop dev-zram0.swap 2>/dev/null || true
+    systemctl stop systemd-zram-setup@zram0.service 2>/dev/null || true
+    if [[ -e /sys/block/zram0/reset ]]; then
+      echo 1 > /sys/block/zram0/reset || true
+    fi
+    systemctl daemon-reload
+    systemctl start dev-zram0.swap
+  args:
+    executable: /bin/bash
+  when: homelab_zram_conf.changed or homelab_zram_active.rc != 0
+
+- name: Verificar swap em disco ativa (excluindo zram)
+  ansible.builtin.shell: |
+    PATH="$PATH:/usr/sbin:/sbin"
+    swapon --noheadings --raw --show=NAME | grep -v '^/dev/zram' || true
+  args:
+    executable: /bin/bash
+  register: homelab_disk_swap
+  changed_when: false
+
+- name: Verificar existência do swapfile de fallback
+  ansible.builtin.stat:
+    path: /swapfile
+  register: homelab_swapfile_stat
+
+- name: Criar swapfile de fallback caso não exista swap em disco
+  ansible.builtin.shell: |
+    set -euo pipefail
+    PATH="$PATH:/usr/sbin:/sbin"
+    fallocate -l "{{ homelab_swapfile_size | default('2G') }}" /swapfile
+    chmod 0600 /swapfile
+    mkswap /swapfile
+  args:
+    executable: /bin/bash
+  when:
+    - (homelab_disk_swap.stdout | trim) == ""
+    - not homelab_swapfile_stat.stat.exists
+
+- name: Garantir swapfile no fstab quando presente
+  ansible.posix.mount:
+    path: none
+    src: /swapfile
+    fstype: swap
+    opts: sw,pri=10
+    state: present
+  register: homelab_swapfile_fstab
+  when: (homelab_disk_swap.stdout | trim) == "" or homelab_swapfile_stat.stat.exists
+
+- name: Ativar swapfile caso tenha sido criado ou configurado agora
+  ansible.builtin.command:
+    cmd: /usr/sbin/swapon -a
+  when: homelab_swapfile_fstab is changed
+
+- name: Aplicar ajustes de memória e cache no sysctl
+  ansible.posix.sysctl:
+    name: "{{ item.name }}"
+    value: "{{ item.value }}"
+    sysctl_file: /etc/sysctl.d/99-homelab-tuning.conf
+    state: present
+    reload: true
+  loop:
+    - name: vm.swappiness
+      value: "20"
+    - name: vm.page-cluster
+      value: "0"
+    - name: vm.vfs_cache_pressure
+      value: "50"
+
+- name: Garantir diretório de configuração do journald
+  ansible.builtin.file:
+    path: /etc/systemd/journald.conf.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Limitar uso de disco e memória do journald
+  ansible.builtin.template:
+    src: journald.conf.j2
+    dest: /etc/systemd/journald.conf.d/99-homelab.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reiniciar journald
+
+- name: Garantir que o timer de TRIM do SSD esteja ativo
+  ansible.builtin.systemd_service:
+    name: fstrim.timer
+    state: started
+    enabled: true

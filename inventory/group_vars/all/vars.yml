@@ -4,6 +4,46 @@ homelab_domain: homelab.local
 homelab_timezone: America/Sao_Paulo
 homelab_storage_label: homelab-disk
 homelab_docker_dir: /opt/homelab
+homelab_swapfile_size: 2G
+
+homelab_firewall_ports:
+  - port: "22"
+    proto: tcp
+    rule: limit
+    comment: SSH
+  - port: "139"
+    proto: tcp
+    comment: Samba NetBIOS
+  - port: "445"
+    proto: tcp
+    comment: Samba SMB
+  - port: "1900"
+    proto: udp
+    comment: MiniDLNA SSDP
+  - port: "8200"
+    proto: tcp
+    comment: MiniDLNA HTTP
+  - port: "8096"
+    proto: tcp
+    comment: Jellyfin HTTP
+  - port: "7359"
+    proto: udp
+    comment: Jellyfin Discovery
+  - port: "8123"
+    proto: tcp
+    comment: Home Assistant
+  - port: "8090"
+    proto: tcp
+    comment: Beszel
+  - port: "9090"
+    proto: tcp
+    comment: Cockpit
+  - port: "80"
+    proto: tcp
+    comment: HTTP Nginx
+  - port: "443"
+    proto: tcp
+    comment: HTTPS Nginx
 
 homelab_groups:
   - geral

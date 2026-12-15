@@ -1,0 +1,68 @@
+---
+- name: Instalar UFW e Fail2ban
+  ansible.builtin.apt:
+    name:
+      - ufw
+      - fail2ban
+      - python3-systemd
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Garantir diretório de drop-in do SSH
+  ansible.builtin.file:
+    path: /etc/ssh/sshd_config.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Configurar hardening básico do SSH
+  ansible.builtin.template:
+    src: sshd-homelab.conf.j2
+    dest: /etc/ssh/sshd_config.d/99-homelab.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Validar e recarregar SSH
+
+- name: Configurar políticas padrão do UFW
+  community.general.ufw:
+    direction: "{{ item.direction }}"
+    policy: "{{ item.policy }}"
+  loop:
+    - direction: incoming
+      policy: deny
+    - direction: outgoing
+      policy: allow
+
+- name: Liberar portas declaradas no firewall UFW
+  community.general.ufw:
+    rule: "{{ item.rule | default('allow') }}"
+    port: "{{ item.port | string }}"
+    proto: "{{ item.proto }}"
+    from_ip: "{{ item.from | default('any') }}"
+    comment: "{{ item.comment | default(omit) }}"
+  loop: "{{ homelab_firewall_ports | default([]) }}"
+
+- name: Garantir que o firewall UFW esteja ativo
+  community.general.ufw:
+    state: enabled
+
+- name: Configurar Fail2ban para proteção do SSH via journald
+  ansible.builtin.template:
+    src: jail-sshd.local.j2
+    dest: /etc/fail2ban/jail.d/sshd.local
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reiniciar Fail2ban
+
+- name: Garantir que SSH e Fail2ban estejam ativos
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    state: started
+    enabled: true
+  loop:
+    - ssh
+    - fail2ban

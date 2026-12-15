@@ -5,6 +5,7 @@
 
   roles:
     - common
+    - tuning
     - users
     - storage
     - samba
@@ -13,3 +14,4 @@
     - jellyfin
     - homeassistant
     - monitoring
+    - security
