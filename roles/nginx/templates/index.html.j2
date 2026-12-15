@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ homelab_hostname }}</title>
+  <style>
+    body { font-family: system-ui, sans-serif; background: #111827; color: #f3f4f6; margin: 0; padding: 2rem; }
+    main { max-width: 720px; margin: 0 auto; }
+    h1 { margin-bottom: 1.5rem; font-size: 1.75rem; }
+    ul { list-style: none; padding: 0; display: grid; gap: 0.75rem; }
+    a { display: block; padding: 1rem 1.25rem; background: #1f2937; color: #93c5fd; text-decoration: none; border-radius: 8px; border: 1px solid #374151; }
+    a:hover { background: #374151; }
+    small { display: block; color: #9ca3af; margin-top: 0.25rem; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>{{ homelab_hostname }} ({{ homelab_domain }})</h1>
+    <ul>
+{% for svc in homelab_nginx_services %}
+      <li>
+        <a href="http://{{ svc.subdomain }}.{{ homelab_domain }}">
+          {{ svc.name }}
+          <small>http://{{ svc.subdomain }}.{{ homelab_domain }}</small>
+        </a>
+      </li>
+{% endfor %}
+      <li>
+        <a href="http://logs.{{ homelab_domain }}">
+          GoAccess (Logs Web)
+          <small>http://logs.{{ homelab_domain }}</small>
+        </a>
+      </li>
+    </ul>
+  </main>
+</body>
+</html>

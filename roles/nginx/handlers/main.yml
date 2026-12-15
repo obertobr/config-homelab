@@ -1,0 +1,16 @@
+---
+- name: Recarregar Nginx
+  ansible.builtin.systemd_service:
+    name: nginx
+    state: reloaded
+
+- name: Recarregar Cockpit
+  ansible.builtin.command:
+    cmd: systemctl try-restart cockpit.service
+  changed_when: false
+
+- name: Recarregar systemd do GoAccess
+  ansible.builtin.systemd_service:
+    name: homelab-goaccess.timer
+    daemon_reload: true
+    state: restarted

@@ -1,0 +1,111 @@
+---
+- name: Instalar Nginx e GoAccess
+  ansible.builtin.apt:
+    name:
+      - nginx
+      - goaccess
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Configurar Cockpit para aceitar proxy reverso HTTP
+  ansible.builtin.template:
+    src: cockpit.conf.j2
+    dest: /etc/cockpit/cockpit.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Recarregar Cockpit
+
+- name: Remover site padrão do Nginx
+  ansible.builtin.file:
+    path: /etc/nginx/sites-enabled/default
+    state: absent
+  notify: Recarregar Nginx
+
+- name: Configurar Real-IP para tráfego do Cloudflare Tunnel
+  ansible.builtin.template:
+    src: 00-homelab-realip.conf.j2
+    dest: /etc/nginx/conf.d/00-homelab-realip.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Recarregar Nginx
+
+- name: Garantir diretórios web e de estado do GoAccess
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - /var/www/homelab
+    - /var/www/goaccess
+    - /var/lib/goaccess
+
+- name: Publicar página inicial do homelab
+  ansible.builtin.template:
+    src: index.html.j2
+    dest: /var/www/homelab/index.html
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Configurar virtual hosts do Nginx
+  ansible.builtin.template:
+    src: homelab.conf.j2
+    dest: /etc/nginx/sites-available/homelab.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Recarregar Nginx
+
+- name: Habilitar configuração do Nginx para o homelab
+  ansible.builtin.file:
+    src: /etc/nginx/sites-available/homelab.conf
+    dest: /etc/nginx/sites-enabled/homelab.conf
+    state: link
+  notify: Recarregar Nginx
+
+- name: Validar configuração do Nginx
+  ansible.builtin.command:
+    cmd: /usr/sbin/nginx -t
+  changed_when: false
+
+- name: Instalar script gerador de relatório GoAccess
+  ansible.builtin.template:
+    src: homelab-goaccess-report.sh.j2
+    dest: /usr/local/bin/homelab-goaccess-report
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Configurar serviço e timer systemd do GoAccess
+  ansible.builtin.template:
+    src: "{{ item.src }}"
+    dest: "/etc/systemd/system/{{ item.dest }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - src: homelab-goaccess.service.j2
+      dest: homelab-goaccess.service
+    - src: homelab-goaccess.timer.j2
+      dest: homelab-goaccess.timer
+  notify: Recarregar systemd do GoAccess
+
+- name: Garantir que Nginx e timer do GoAccess estejam ativos
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    daemon_reload: true
+    state: started
+    enabled: true
+  loop:
+    - nginx
+    - homelab-goaccess.timer
+
+- name: Gerar relatório inicial do GoAccess caso ainda não exista
+  ansible.builtin.command:
+    cmd: /usr/local/bin/homelab-goaccess-report
+    creates: /var/www/goaccess/index.html

@@ -1,0 +1,49 @@
+---
+- name: Garantir instalação do Avahi para mDNS
+  ansible.builtin.apt:
+    name:
+      - avahi-daemon
+      - avahi-utils
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Garantir que o Avahi esteja ativo
+  ansible.builtin.systemd_service:
+    name: avahi-daemon
+    state: started
+    enabled: true
+
+- name: Configurar resolução local dos subdomínios em /etc/hosts
+  ansible.builtin.lineinfile:
+    path: /etc/hosts
+    regexp: '^127\.0\.1\.2\s+'
+    line: >-
+      127.0.1.2
+      {{ homelab_nginx_services | map(attribute='subdomain') | map('regex_replace', '$', '.' + homelab_domain) | join(' ') }}
+      logs.{{ homelab_domain }}
+
+- name: Instalar script publicador de aliases mDNS
+  ansible.builtin.template:
+    src: homelab-mdns-aliases.sh.j2
+    dest: /usr/local/bin/homelab-mdns-aliases
+    owner: root
+    group: root
+    mode: "0755"
+  notify: Reiniciar aliases mDNS
+
+- name: Configurar serviço systemd dos aliases mDNS
+  ansible.builtin.template:
+    src: homelab-mdns-aliases.service.j2
+    dest: /etc/systemd/system/homelab-mdns-aliases.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reiniciar aliases mDNS
+
+- name: Garantir que o serviço de aliases mDNS esteja ativo
+  ansible.builtin.systemd_service:
+    name: homelab-mdns-aliases
+    daemon_reload: true
+    state: started
+    enabled: true

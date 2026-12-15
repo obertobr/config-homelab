@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ALIASES=(
+{% for svc in homelab_nginx_services %}
+  "{{ svc.subdomain }}.{{ homelab_domain }}"
+{% endfor %}
+  "logs.{{ homelab_domain }}"
+)
+
+get_lan_ip() {
+  local ip
+  ip="$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for (i = 1; i <= NF; i++) if ($i == "src") {print $(i + 1); exit}}' || true)"
+  if [[ -z "$ip" ]]; then
+    ip="$(hostname -I 2>/dev/null | awk '{print $1}' || true)"
+  fi
+  printf '%s' "$ip"
+}
+
+LAN_IP=""
+for _ in $(seq 1 30); do
+  LAN_IP="$(get_lan_ip)"
+  if [[ -n "$LAN_IP" ]]; then
+    break
+  fi
+  sleep 2
+done
+
+if [[ -z "$LAN_IP" ]]; then
+  echo "Nenhum IPv4 de rede local encontrado para publicar aliases mDNS." >&2
+  exit 1
+fi
+
+PIDS=()
+cleanup() {
+  for pid in "${PIDS[@]:-}"; do
+    kill "$pid" 2>/dev/null || true
+  done
+}
+trap cleanup EXIT INT TERM
+
+for alias in "${ALIASES[@]}"; do
+  avahi-publish -a -R "$alias" "$LAN_IP" &
+  PIDS+=("$!")
+done
+
+wait -n "${PIDS[@]}"

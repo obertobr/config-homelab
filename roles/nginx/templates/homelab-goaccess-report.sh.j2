@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+OUT_DIR="/var/www/goaccess"
+OUT_FILE="$OUT_DIR/index.html"
+DB_DIR="/var/lib/goaccess"
+LOG_FILE="/var/log/nginx/access.log"
+
+mkdir -p "$OUT_DIR" "$DB_DIR"
+
+if [[ -s "$LOG_FILE" ]]; then
+  EXTRA_ARGS=(--log-format=COMBINED --persist --db-path="$DB_DIR")
+  if [[ -n "$(ls -A "$DB_DIR" 2>/dev/null)" ]]; then
+    EXTRA_ARGS+=(--restore)
+  fi
+  goaccess "$LOG_FILE" "${EXTRA_ARGS[@]}" -o "$OUT_FILE"
+elif [[ ! -f "$OUT_FILE" ]]; then
+  cat > "$OUT_FILE" <<'HTML'
+<!doctype html>
+<html lang="pt-BR">
+<head><meta charset="utf-8"><title>GoAccess - Homelab</title></head>
+<body><h1>Aguardando as primeiras requisições no Nginx.</h1></body>
+</html>
+HTML
+fi

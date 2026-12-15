@@ -44,6 +44,28 @@ homelab_firewall_ports:
   - port: "443"
     proto: tcp
     comment: HTTPS Nginx
+  - port: "5353"
+    proto: udp
+    comment: mDNS Avahi
+
+homelab_nginx_services:
+  - name: Jellyfin
+    subdomain: jellyfin
+    upstream: http://127.0.0.1:8096
+    websocket: true
+    buffering: false
+  - name: Home Assistant
+    subdomain: home
+    upstream: http://127.0.0.1:8123
+    websocket: true
+  - name: Beszel
+    subdomain: painel
+    upstream: http://127.0.0.1:8090
+    websocket: true
+  - name: Cockpit
+    subdomain: cockpit
+    upstream: http://127.0.0.1:9090
+    websocket: true
 
 homelab_groups:
   - geral
