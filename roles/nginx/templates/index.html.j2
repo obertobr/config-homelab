@@ -20,19 +20,28 @@
     <ul>
 {% for svc in homelab_nginx_services %}
       <li>
-        <a href="http://{{ svc.subdomain }}.{{ homelab_domain }}">
+        <a href="http://{{ svc.subdomain }}.{{ homelab_domain }}" data-port="{{ svc.upstream.split(':')[-1] }}">
           {{ svc.name }}
           <small>http://{{ svc.subdomain }}.{{ homelab_domain }}</small>
         </a>
       </li>
 {% endfor %}
       <li>
-        <a href="http://logs.{{ homelab_domain }}">
+        <a href="/logs/">
           GoAccess (Logs Web)
-          <small>http://logs.{{ homelab_domain }}</small>
+          <small>/logs/ ou http://logs.{{ homelab_domain }}</small>
         </a>
       </li>
     </ul>
   </main>
+  <script>
+    if (/^\d+\.\d+\.\d+\.\d+$/.test(location.hostname)) {
+      document.querySelectorAll('a[data-port]').forEach((el) => {
+        const port = el.getAttribute('data-port');
+        const proto = port === '9090' ? 'https:' : 'http:';
+        el.href = `${proto}//${location.hostname}:${port}`;
+      });
+    }
+  </script>
 </body>
 </html>

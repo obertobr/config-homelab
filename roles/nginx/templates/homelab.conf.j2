@@ -6,6 +6,12 @@ server {
     root /var/www/homelab;
     index index.html;
 
+    location /logs/ {
+        alias /var/www/goaccess/;
+        index index.html;
+        try_files $uri $uri/ =404;
+    }
+
     location / {
         try_files $uri $uri/ =404;
     }

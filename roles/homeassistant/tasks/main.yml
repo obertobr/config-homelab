@@ -9,7 +9,82 @@
   loop:
     - ""
     - config
+    - config/.storage
     - config/themes
+
+- name: Garantir configuração HTTP de proxy reverso no Home Assistant
+  ansible.builtin.shell: |
+    python3 - <<'PY'
+    import json, os
+    from datetime import datetime, timezone
+
+    path = "{{ homelab_docker_dir | default('/opt/homelab') }}/homeassistant/config/.storage/http"
+    now = datetime.now(timezone.utc).isoformat()
+    changed = False
+
+    if os.path.exists(path):
+        with open(path, "r", encoding="utf-8") as f:
+            doc = json.load(f)
+    else:
+        doc = {
+            "version": 3,
+            "minor_version": 2,
+            "key": "http",
+            "data": {
+                "stable": {
+                    "server_port": 8123,
+                    "ssl_peer_certificate_remote": False,
+                    "cors_allowed_origins": ["https://cast.home-assistant.io"],
+                    "login_attempts_threshold": -1,
+                    "ip_ban_enabled": True,
+                    "ssl_profile": "intermediate_v6",
+                    "use_x_frame_options": True,
+                    "created_at": now,
+                    "error": None,
+                    "error_message": None,
+                },
+                "pending": None,
+                "yaml_migration_done": True,
+            },
+        }
+        changed = True
+
+    data = doc.setdefault("data", {})
+    stable = data.setdefault("stable", {})
+
+    if stable.get("use_x_forwarded_for") is not True:
+        stable["use_x_forwarded_for"] = True
+        changed = True
+
+    proxies = list(stable.get("trusted_proxies") or [])
+    for p in ("127.0.0.1/32", "::1/128"):
+        if p not in proxies:
+            proxies.append(p)
+            changed = True
+    stable["trusted_proxies"] = proxies
+
+    if data.get("pending") is not None:
+        data["pending"] = None
+        changed = True
+
+    if data.get("yaml_migration_done") is not True:
+        data["yaml_migration_done"] = True
+        changed = True
+
+    if changed:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(doc, f, indent=2)
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, path)
+        print("CHANGED")
+    PY
+  args:
+    executable: /bin/bash
+  register: homelab_ha_http_store
+  changed_when: "'CHANGED' in homelab_ha_http_store.stdout"
+  notify: Reiniciar Home Assistant
 
 - name: Garantir arquivos auxiliares de inclusão do Home Assistant
   ansible.builtin.copy:
