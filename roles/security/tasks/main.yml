@@ -1,13 +1,27 @@
 ---
-- name: Instalar UFW e Fail2ban
+- name: Instalar UFW, Fail2ban e atualizações automáticas de segurança
   ansible.builtin.apt:
     name:
       - ufw
       - fail2ban
       - python3-systemd
+      - unattended-upgrades
     state: present
     update_cache: true
     cache_valid_time: 3600
+
+- name: Habilitar atualização automática periódica do APT
+  ansible.builtin.template:
+    src: "{{ item.src }}"
+    dest: "/etc/apt/apt.conf.d/{{ item.dest }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - src: 20auto-upgrades.j2
+      dest: 20auto-upgrades
+    - src: 52homelab-unattended-upgrades.j2
+      dest: 52homelab-unattended-upgrades
 
 - name: Garantir diretório de drop-in do SSH
   ansible.builtin.file:

@@ -1,0 +1,92 @@
+---
+- name: Reiniciar Portainer CE para liberar janela de inicialização
+  community.docker.docker_compose_v2:
+    project_src: "{{ homelab_docker_dir | default('/opt/homelab') }}/portainer"
+    state: restarted
+
+- name: Aguardar Portainer CE após reinício
+  ansible.builtin.uri:
+    url: http://127.0.0.1:9000/api/users/admin/check
+    status_code: [404]
+  register: homelab_portainer_recheck
+  until: homelab_portainer_recheck.status == 404
+  retries: 15
+  delay: 2
+  changed_when: false
+
+- name: Definir senha alvo e senha temporária de inicialização do Portainer
+  ansible.builtin.set_fact:
+    homelab_portainer_target_pw: "{{ samba_passwords[homelab_portainer_admin_user | default('obertobr')] }}"
+    homelab_portainer_bootstrap_pw: >-
+      {{
+        samba_passwords[homelab_portainer_admin_user | default('obertobr')]
+        if (samba_passwords[homelab_portainer_admin_user | default('obertobr')] | length) >= 12
+        else samba_passwords[homelab_portainer_admin_user | default('obertobr')] ~ '-InitBootstrap01!'
+      }}
+  no_log: true
+
+- name: Obter setup_token dos logs do Portainer
+  ansible.builtin.shell: |
+    docker logs portainer 2>&1 | sed -n 's/.*setup_token=\([a-f0-9]\+\).*/\1/p' | tail -n 1
+  args:
+    executable: /bin/bash
+  register: homelab_portainer_setup_token
+  changed_when: false
+  no_log: true
+
+- name: Criar usuário administrador inicial do Portainer
+  ansible.builtin.uri:
+    url: http://127.0.0.1:9000/api/users/admin/init
+    method: POST
+    headers:
+      X-Setup-Token: "{{ homelab_portainer_setup_token.stdout | trim }}"
+    body_format: json
+    body:
+      Username: "{{ homelab_portainer_admin_user | default('obertobr') }}"
+      Password: "{{ homelab_portainer_bootstrap_pw }}"
+    status_code: [200, 201]
+  register: homelab_portainer_init
+  changed_when: true
+  no_log: true
+
+- name: Autenticar no Portainer para ajustar política de senha
+  ansible.builtin.uri:
+    url: http://127.0.0.1:9000/api/auth
+    method: POST
+    body_format: json
+    body:
+      Username: "{{ homelab_portainer_admin_user | default('obertobr') }}"
+      Password: "{{ homelab_portainer_bootstrap_pw }}"
+    status_code: 200
+  register: homelab_portainer_auth
+  changed_when: false
+  no_log: true
+  when: (homelab_portainer_target_pw | length) < 12
+
+- name: Reduzir tamanho mínimo de senha no Portainer
+  ansible.builtin.uri:
+    url: http://127.0.0.1:9000/api/settings
+    method: PUT
+    headers:
+      Authorization: "Bearer {{ homelab_portainer_auth.json.jwt }}"
+      Content-Type: application/json
+    body_format: raw
+    body: "{{ {'InternalAuthSettings': {'RequiredPasswordLength': [homelab_portainer_target_pw | length, 1] | max}} | to_json }}"
+    status_code: 200
+  changed_when: true
+  when: (homelab_portainer_target_pw | length) < 12
+
+- name: Aplicar senha do Vault ao administrador do Portainer
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:9000/api/users/{{ homelab_portainer_init.json.Id | default(1) }}/passwd"
+    method: PUT
+    headers:
+      Authorization: "Bearer {{ homelab_portainer_auth.json.jwt }}"
+    body_format: json
+    body:
+      Password: "{{ homelab_portainer_bootstrap_pw }}"
+      NewPassword: "{{ homelab_portainer_target_pw }}"
+    status_code: [200, 204]
+  changed_when: true
+  no_log: true
+  when: (homelab_portainer_target_pw | length) < 12

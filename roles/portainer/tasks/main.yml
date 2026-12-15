@@ -1,0 +1,39 @@
+---
+- name: Garantir diretórios do Portainer CE
+  ansible.builtin.file:
+    path: "{{ homelab_docker_dir | default('/opt/homelab') }}/portainer/{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - ""
+    - data
+
+- name: Configurar Docker Compose do Portainer CE
+  ansible.builtin.template:
+    src: docker-compose.yml.j2
+    dest: "{{ homelab_docker_dir | default('/opt/homelab') }}/portainer/docker-compose.yml"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Garantir que o container do Portainer CE esteja ativo
+  community.docker.docker_compose_v2:
+    project_src: "{{ homelab_docker_dir | default('/opt/homelab') }}/portainer"
+    state: present
+
+- name: Aguardar API do Portainer CE responder
+  ansible.builtin.uri:
+    url: http://127.0.0.1:9000/api/users/admin/check
+    follow_redirects: none
+    status_code: [200, 204, 303, 404]
+  register: homelab_portainer_admin_check
+  until: homelab_portainer_admin_check.status in [200, 204, 303, 404]
+  retries: 15
+  delay: 2
+  changed_when: false
+
+- name: Configurar administrador inicial do Portainer CE
+  ansible.builtin.include_tasks: init_admin.yml
+  when: homelab_portainer_admin_check.status in [303, 404]
