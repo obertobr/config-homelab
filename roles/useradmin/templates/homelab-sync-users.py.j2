@@ -84,6 +84,7 @@ def wait_filebrowser():
 
 def sync_extra_linux_and_folders(managed, extra_users, provisioned):
     changed = False
+    admin_user = managed.get("admin_user", "obertobr")
     managed_names = {u["name"] for u in managed.get("users", [])}
     managed_groups = managed.get("groups", [])
 
@@ -120,7 +121,7 @@ def sync_extra_linux_and_folders(managed, extra_users, provisioned):
         if info.get("personal_folder", True):
             folder = os.path.join(STORAGE_ROOT, name)
             if not os.path.isdir(folder):
-                os.makedirs(folder, mode=0o700, exist_ok=True)
+                os.makedirs(folder, mode=0o770, exist_ok=True)
                 changed = True
             st = os.stat(folder)
             uid = int(run(["id", "-u", name]).stdout.strip())
@@ -128,10 +129,13 @@ def sync_extra_linux_and_folders(managed, extra_users, provisioned):
             if st.st_uid != uid or st.st_gid != gid:
                 os.chown(folder, uid, gid)
                 changed = True
-            if (st.st_mode & 0o777) != 0o700:
-                os.chmod(folder, 0o700)
+            if (st.st_mode & 0o777) != 0o770:
+                os.chmod(folder, 0o770)
                 changed = True
             run(["setfacl", "-d", "-m", f"u:{name}:rwX", folder], check=True)
+            if name != admin_user:
+                run(["setfacl", "-R", "-m", f"u:{admin_user}:rwX", folder], check=True)
+                run(["setfacl", "-R", "-d", "-m", f"u:{admin_user}:rwX", folder], check=True)
 
     new_provisioned = sorted(extra_users.keys())
     if write_atomic(PROVISIONED_PATH, json.dumps({"users": new_provisioned}, indent=2) + "\n"):
@@ -139,15 +143,17 @@ def sync_extra_linux_and_folders(managed, extra_users, provisioned):
     return changed
 
 
-def sync_samba_extra(extra_users):
+def sync_samba_extra(managed, extra_users):
+    admin_user = managed.get("admin_user", "obertobr")
     lines = []
     for name, info in sorted(extra_users.items()):
         if not info.get("personal_folder", True):
             continue
+        valid_users = name if name == admin_user else f"{name}, {admin_user}"
         lines.extend([
             f"[{name}]",
             f"    path = {STORAGE_ROOT}/{name}",
-            f"    valid users = {name}",
+            f"    valid users = {valid_users}",
             "    read only = no",
             "    browseable = yes",
             "",
@@ -213,9 +219,16 @@ def sync_filebrowser(managed, extra_users, deleted_users):
         "/midia/": {"groups": ["midia"], "users": []},
         "/canal/": {"groups": ["canal"], "users": []},
     }
+    active_names = {u[0] for u in all_active}
     for name, _, personal in all_active:
         if personal:
-            desired_rules[f"/{name}/"] = {"groups": [], "users": [name]}
+            allowed_users = [name] if name == admin_user else [name, admin_user]
+            desired_rules[f"/{name}/"] = {"groups": [], "users": allowed_users}
+    reserved_dirs = {"geral", "canal", "midia", "lost+found"}
+    if os.path.isdir(STORAGE_ROOT):
+        for entry in os.scandir(STORAGE_ROOT):
+            if entry.is_dir(follow_symlinks=False) and not entry.name.startswith(".") and entry.name not in reserved_dirs and entry.name not in active_names:
+                desired_rules[f"/{entry.name}/"] = {"groups": [], "users": [admin_user]}
 
     for path, want in desired_rules.items():
         cur = current_rules.get(path, {})
@@ -252,15 +265,13 @@ def sync_filebrowser(managed, extra_users, deleted_users):
                 fb_request("POST", f"/api/access?{q}", admin_user, payload={"allow": True, "ruleCategory": "user", "value": u})
                 changed = True
 
-    active_names = {u[0] for u in all_active}
     for path, rule in current_rules.items():
         if path in desired_rules:
             continue
         for u in (rule.get("allow") or {}).get("users", []):
-            if u not in active_names:
-                q = urllib.parse.urlencode({"source": "srv", "path": path, "ruleType": "allow", "ruleCategory": "user", "value": u})
-                fb_request("DELETE", f"/api/access?{q}", admin_user)
-                changed = True
+            q = urllib.parse.urlencode({"source": "srv", "path": path, "ruleType": "allow", "ruleCategory": "user", "value": u})
+            fb_request("DELETE", f"/api/access?{q}", admin_user)
+            changed = True
 
     for old_user in deleted_users:
         if old_user not in active_names:
@@ -286,7 +297,7 @@ def main():
         changed = False
         if sync_extra_linux_and_folders(managed, extra_users, provisioned):
             changed = True
-        if sync_samba_extra(extra_users):
+        if sync_samba_extra(managed, extra_users):
             changed = True
         if sync_tinyauth_users(managed, extra_users):
             changed = True

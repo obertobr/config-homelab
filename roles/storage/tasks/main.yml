@@ -70,7 +70,7 @@
     state: directory
     owner: "{{ item.name }}"
     group: "{{ item.name }}"
-    mode: "0700"
+    mode: "0770"
   loop: "{{ homelab_users }}"
 
 - name: Garantir ACL padrão de dono nas pastas pessoais para compatibilidade web e Samba
@@ -82,6 +82,17 @@
     default: true
     state: present
   loop: "{{ homelab_users }}"
+
+- name: Garantir acesso do administrador às pastas pessoais dos usuários
+  ansible.posix.acl:
+    path: "/mnt/disk/{{ item.0.name }}"
+    entity: "{{ homelab_auth_user | default('obertobr') }}"
+    etype: user
+    permissions: rwX
+    default: "{{ item.1 }}"
+    recursive: true
+    state: present
+  loop: "{{ homelab_users | rejectattr('name', 'equalto', homelab_auth_user | default('obertobr')) | product([false, true]) | list }}"
 
 - name: Garantir diretório de estado persistente do homelab
   ansible.builtin.file:

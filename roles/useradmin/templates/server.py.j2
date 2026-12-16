@@ -734,6 +734,7 @@ Conectando ao Jellyfin...
                 return
             try:
                 shutil.rmtree(target)
+                subprocess.run([SYNC_BIN], check=True, text=True, capture_output=True)
                 self.send_json(200, {"message": f"Pasta /mnt/disk/{folder_name} removida com sucesso"})
             except Exception as e:
                 self.send_json(500, {"error": str(e)})

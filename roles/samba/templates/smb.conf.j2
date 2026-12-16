@@ -43,7 +43,8 @@
 {% for user in homelab_users %}
 [{{ user.name }}]
     path = /mnt/disk/{{ user.name }}
-    valid users = {{ user.name }}
+    valid users = {{ user.name }}{% if user.name != (homelab_auth_user | default('obertobr')) %}, {{ homelab_auth_user | default('obertobr') }}{% endif %}
+
     read only = no
     browseable = yes
 
