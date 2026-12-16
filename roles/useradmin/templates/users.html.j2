@@ -110,7 +110,7 @@
       el.className = 'status ' + (ok ? 'ok' : 'err');
     }
 
-    function renderFormChecks(selectedGroups = ['geral'], selectedServices = ['files']) {
+    function renderFormChecks(selectedGroups = ['geral'], selectedServices = ['files'], lockGroups = false) {
       const gWrap = document.getElementById('groups-checks');
       gWrap.replaceChildren();
       stateData.available_groups.forEach((g) => {
@@ -121,6 +121,7 @@
         cb.name = 'groups';
         cb.value = g;
         cb.checked = selectedGroups.includes(g);
+        cb.disabled = lockGroups;
         const span = document.createElement('span');
         span.textContent = g;
         lbl.append(cb, span);
@@ -154,30 +155,37 @@
       nameInput.disabled = false;
       const passInput = document.getElementById('f-pass');
       passInput.value = '';
+      passInput.disabled = false;
       passInput.required = true;
       passInput.placeholder = 'mínimo 4 caracteres';
       document.getElementById('f-pass-label').textContent = 'Senha (Samba + Tinyauth)';
-      document.getElementById('f-personal').checked = true;
+      const personalInput = document.getElementById('f-personal');
+      personalInput.checked = true;
+      personalInput.disabled = false;
       document.getElementById('submit-btn').textContent = 'Criar usuário';
       document.getElementById('cancel-btn').style.display = 'none';
-      renderFormChecks(['geral'], ['files']);
+      renderFormChecks(['geral'], ['files'], false);
     }
 
     function startEdit(u) {
+      const isStandard = u.source !== 'web';
       document.getElementById('edit-mode').value = u.name;
-      document.getElementById('form-title').textContent = 'Editar usuário: ' + u.name;
+      document.getElementById('form-title').textContent = (isStandard ? 'Editar serviços de ' : 'Editar usuário: ') + u.name;
       const nameInput = document.getElementById('f-name');
       nameInput.value = u.name;
       nameInput.disabled = true;
       const passInput = document.getElementById('f-pass');
       passInput.value = '';
+      passInput.disabled = isStandard;
       passInput.required = false;
-      passInput.placeholder = 'deixe em branco para manter';
-      document.getElementById('f-pass-label').textContent = 'Nova senha (opcional)';
-      document.getElementById('f-personal').checked = Boolean(u.personal_folder);
+      passInput.placeholder = isStandard ? 'definida na configuração padrão' : 'deixe em branco para manter';
+      document.getElementById('f-pass-label').textContent = isStandard ? 'Senha (usuário padrão)' : 'Nova senha (opcional)';
+      const personalInput = document.getElementById('f-personal');
+      personalInput.checked = Boolean(u.personal_folder);
+      personalInput.disabled = isStandard;
       document.getElementById('submit-btn').textContent = 'Salvar alterações';
       document.getElementById('cancel-btn').style.display = 'inline-block';
-      renderFormChecks(u.groups || [], u.services || []);
+      renderFormChecks(u.groups || [], u.services || [], isStandard);
       window.scrollTo({ top: 0, behavior: 'smooth' });
     }
 
@@ -197,7 +205,7 @@
 
         const srcBadge = document.createElement('span');
         srcBadge.className = 'badge ' + (u.source === 'web' ? 'web' : '');
-        srcBadge.textContent = u.source === 'web' ? 'Painel Web' : 'Git/Ansible';
+        srcBadge.textContent = u.source === 'web' ? 'Painel Web' : 'Padrão';
         head.appendChild(srcBadge);
 
         if (u.admin) {
@@ -217,7 +225,7 @@
         left.append(head, meta);
         card.appendChild(left);
 
-        if (u.source === 'web') {
+        if (!u.admin) {
           const btns = document.createElement('div');
           btns.className = 'user-btns';
           const editBtn = document.createElement('button');
@@ -225,27 +233,30 @@
           editBtn.className = 'edit-btn';
           editBtn.textContent = 'Editar';
           editBtn.addEventListener('click', () => startEdit(u));
+          btns.appendChild(editBtn);
 
-          const delBtn = document.createElement('button');
-          delBtn.type = 'button';
-          delBtn.className = 'danger';
-          delBtn.textContent = 'Apagar';
-          delBtn.addEventListener('click', async () => {
-            if (!confirm('Remover o usuário "' + u.name + '" do Linux, Samba, Tinyauth e FileBrowser?\n(A pasta /mnt/disk/' + u.name + ' será preservada no disco.)')) {
-              return;
-            }
-            setStatus('Removendo ' + u.name + '...', true);
-            const resp = await fetch('/usuarios/api/users/' + encodeURIComponent(u.name), { method: 'DELETE' });
-            const res = await resp.json();
-            if (!resp.ok) {
-              setStatus(res.error || 'Erro ao remover usuário', false);
-              return;
-            }
-            if (document.getElementById('edit-mode').value === u.name) resetForm();
-            setStatus(res.message, true);
-            await loadUsers();
-          });
-          btns.append(editBtn, delBtn);
+          if (u.source === 'web') {
+            const delBtn = document.createElement('button');
+            delBtn.type = 'button';
+            delBtn.className = 'danger';
+            delBtn.textContent = 'Apagar';
+            delBtn.addEventListener('click', async () => {
+              if (!confirm('Remover o usuário "' + u.name + '" do Linux, Samba, Tinyauth e FileBrowser?\n(A pasta /mnt/disk/' + u.name + ' será preservada no disco.)')) {
+                return;
+              }
+              setStatus('Removendo ' + u.name + '...', true);
+              const resp = await fetch('/usuarios/api/users/' + encodeURIComponent(u.name), { method: 'DELETE' });
+              const res = await resp.json();
+              if (!resp.ok) {
+                setStatus(res.error || 'Erro ao remover usuário', false);
+                return;
+              }
+              if (document.getElementById('edit-mode').value === u.name) resetForm();
+              setStatus(res.message, true);
+              await loadUsers();
+            });
+            btns.appendChild(delBtn);
+          }
           card.appendChild(btns);
         }
 

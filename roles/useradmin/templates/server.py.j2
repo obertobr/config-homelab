@@ -45,7 +45,9 @@ def load_secret():
 
 def get_merged_users():
     managed = load_json(MANAGED_PATH, {"admin_user": "obertobr", "beszel_email": "obertobr@homelab.local", "groups": [], "services": [], "users": []})
-    extra = load_json(EXTRA_PATH, {"users": {}}).get("users", {})
+    extra_raw = load_json(EXTRA_PATH, {"users": {}, "managed_services": {}})
+    extra = extra_raw.get("users", {})
+    managed_services = extra_raw.get("managed_services", {})
     admin_user = managed.get("admin_user", "obertobr")
     all_services = managed.get("services", [])
     users_map = {}
@@ -53,7 +55,12 @@ def get_merged_users():
     for u in managed.get("users", []):
         name = u["name"]
         is_admin = bool(u.get("admin", False)) or name == admin_user
-        svcs = list(all_services) if is_admin else list(u.get("services", []))
+        if is_admin:
+            svcs = list(all_services)
+        elif name in managed_services:
+            svcs = list(managed_services[name])
+        else:
+            svcs = list(u.get("services", []))
         users_map[name] = {
             "name": name,
             "source": "git",
@@ -149,14 +156,17 @@ def safe_redirect_target(raw_target):
     return raw_target
 
 
-def save_extra_and_sync(extra_users):
+def save_extra_and_sync(extra_users, managed_services=None, run_sync=True):
+    if managed_services is None:
+        managed_services = load_json(EXTRA_PATH, {}).get("managed_services", {})
     tmp = EXTRA_PATH + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
-        json.dump({"users": extra_users}, f, indent=2, ensure_ascii=False)
+        json.dump({"users": extra_users, "managed_services": managed_services}, f, indent=2, ensure_ascii=False)
         f.write("\n")
     os.chmod(tmp, 0o600)
     os.replace(tmp, EXTRA_PATH)
-    subprocess.run([SYNC_BIN], check=True, text=True, capture_output=True)
+    if run_sync:
+        subprocess.run([SYNC_BIN], check=True, text=True, capture_output=True)
 
 
 def ensure_linux_and_samba_password(username, password, is_new):
@@ -590,27 +600,37 @@ Conectando ao Jellyfin...
             return
         username = urllib.parse.unquote(parsed.path[len(prefix):]).strip()
         try:
-            managed, extra, _ = get_merged_users()
-            if username not in extra:
-                self.send_json(404, {"error": "Usuário não encontrado ou gerenciado pelo Git/Ansible"})
-                return
+            managed, extra, users_map = get_merged_users()
             data = self.read_json_body()
-            valid_groups = set(managed.get("groups", []))
             valid_services = set(managed.get("services", []))
-            extra[username]["groups"] = [g for g in data.get("groups", []) if g in valid_groups]
-            extra[username]["services"] = [s for s in data.get("services", []) if s in valid_services]
-            extra[username]["personal_folder"] = bool(data.get("personal_folder", True))
 
-            password = data.get("password") or ""
-            if password:
-                if len(password) < 4:
-                    self.send_json(400, {"error": "A nova senha deve ter pelo menos 4 caracteres"})
-                    return
-                extra[username]["bcrypt_hash"] = bcrypt.hashpw(password.encode("utf-8"), bcrypt.gensalt(rounds=10)).decode("utf-8")
-                ensure_linux_and_samba_password(username, password, is_new=False)
+            if username in extra:
+                valid_groups = set(managed.get("groups", []))
+                extra[username]["groups"] = [g for g in data.get("groups", []) if g in valid_groups]
+                extra[username]["services"] = [s for s in data.get("services", []) if s in valid_services]
+                extra[username]["personal_folder"] = bool(data.get("personal_folder", True))
 
-            save_extra_and_sync(extra)
-            self.send_json(200, {"message": "Usuário atualizado com sucesso"})
+                password = data.get("password") or ""
+                if password:
+                    if len(password) < 4:
+                        self.send_json(400, {"error": "A nova senha deve ter pelo menos 4 caracteres"})
+                        return
+                    extra[username]["bcrypt_hash"] = bcrypt.hashpw(password.encode("utf-8"), bcrypt.gensalt(rounds=10)).decode("utf-8")
+                    ensure_linux_and_samba_password(username, password, is_new=False)
+
+                save_extra_and_sync(extra)
+                self.send_json(200, {"message": "Usuário atualizado com sucesso"})
+                return
+
+            user_info = users_map.get(username)
+            if user_info and not user_info.get("admin"):
+                managed_services = load_json(EXTRA_PATH, {}).get("managed_services", {})
+                managed_services[username] = [s for s in data.get("services", []) if s in valid_services]
+                save_extra_and_sync(extra, managed_services=managed_services, run_sync=False)
+                self.send_json(200, {"message": "Serviços do usuário atualizados com sucesso"})
+                return
+
+            self.send_json(404, {"error": "Usuário não encontrado ou não editável"})
         except Exception as e:
             self.send_json(500, {"error": str(e)})
 
