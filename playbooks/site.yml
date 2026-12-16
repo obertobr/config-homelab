@@ -21,5 +21,6 @@
     - mdns
     - nginx
     - cloudflare_tunnel
+    - tailscale
     - backup
     - security

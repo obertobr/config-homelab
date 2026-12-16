@@ -59,6 +59,27 @@
     comment: "{{ item.comment | default(omit) }}"
   loop: "{{ homelab_firewall_ports | default([]) }}"
 
+- name: Permitir tráfego de entrada e roteamento pela interface Tailscale no UFW
+  community.general.ufw:
+    rule: allow
+    route: "{{ item.route | default(omit) }}"
+    direction: "{{ item.direction | default(omit) }}"
+    interface: "{{ item.interface | default(omit) }}"
+    interface_in: "{{ item.interface_in | default(omit) }}"
+    interface_out: "{{ item.interface_out | default(omit) }}"
+    comment: "{{ item.comment }}"
+  loop:
+    - direction: in
+      interface: tailscale0
+      comment: Tailscale VPN incoming
+    - route: true
+      interface_in: tailscale0
+      comment: Tailscale route from tailnet
+    - route: true
+      interface_out: tailscale0
+      comment: Tailscale route to tailnet
+  when: tailscale_enabled | default(false)
+
 - name: Garantir que o firewall UFW esteja ativo
   community.general.ufw:
     state: enabled

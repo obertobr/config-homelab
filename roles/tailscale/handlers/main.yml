@@ -1,0 +1,6 @@
+---
+- name: Recarregar systemd e aplicar otimização GRO do Tailscale
+  ansible.builtin.systemd_service:
+    name: tailscale-gro.service
+    daemon_reload: true
+    state: restarted

@@ -1,0 +1,255 @@
+---
+- name: Garantir dependências do repositório e ajuste de rede do Tailscale
+  ansible.builtin.apt:
+    name:
+      - ca-certificates
+      - curl
+      - ethtool
+      - python3-debian
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+  when: tailscale_enabled | default(false)
+
+- name: Garantir diretório de chaves APT
+  ansible.builtin.file:
+    path: /etc/apt/keyrings
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  when: tailscale_enabled | default(false)
+
+- name: Baixar chave GPG oficial do Tailscale
+  ansible.builtin.get_url:
+    url: "https://pkgs.tailscale.com/stable/debian/{{ ansible_facts['distribution_release'] }}.noarmor.gpg"
+    dest: /etc/apt/keyrings/tailscale.gpg
+    owner: root
+    group: root
+    mode: "0644"
+  when: tailscale_enabled | default(false)
+
+- name: Configurar repositório oficial do Tailscale
+  ansible.builtin.deb822_repository:
+    name: tailscale
+    types: deb
+    uris: https://pkgs.tailscale.com/stable/debian
+    suites: "{{ ansible_facts['distribution_release'] }}"
+    components: main
+    signed_by: /etc/apt/keyrings/tailscale.gpg
+    state: present
+  register: homelab_tailscale_repo
+  when: tailscale_enabled | default(false)
+
+- name: Instalar Tailscale
+  ansible.builtin.apt:
+    name: tailscale
+    state: present
+    update_cache: true
+    cache_valid_time: "{{ 0 if homelab_tailscale_repo.changed else 3600 }}"
+  when: tailscale_enabled | default(false)
+
+- name: Habilitar IP forwarding para Subnet Router e Exit Node do Tailscale
+  ansible.posix.sysctl:
+    name: "{{ item }}"
+    value: "1"
+    sysctl_file: /etc/sysctl.d/99-tailscale.conf
+    state: present
+    reload: true
+  loop:
+    - net.ipv4.ip_forward
+    - net.ipv6.conf.all.forwarding
+  when:
+    - tailscale_enabled | default(false)
+    - (tailscale_advertise_exit_node | default(true) | bool) or (tailscale_auto_advertise_lan_route | default(true) | bool) or ((tailscale_advertise_routes | default([])) | length > 0)
+
+- name: Instalar serviço systemd de otimização UDP GRO para roteamento Tailscale
+  ansible.builtin.template:
+    src: tailscale-gro.service.j2
+    dest: /etc/systemd/system/tailscale-gro.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Recarregar systemd e aplicar otimização GRO do Tailscale
+  when: tailscale_enabled | default(false)
+
+- name: Habilitar serviço de otimização UDP GRO do Tailscale
+  ansible.builtin.systemd_service:
+    name: tailscale-gro.service
+    daemon_reload: true
+    enabled: true
+    state: started
+  when: tailscale_enabled | default(false)
+
+- name: Garantir que o serviço tailscaled esteja ativo
+  ansible.builtin.systemd_service:
+    name: tailscaled
+    enabled: true
+    state: started
+  when: tailscale_enabled | default(false)
+
+- name: Detectar sub-rede local padrão para Subnet Router do Tailscale
+  ansible.builtin.shell: |
+    set -euo pipefail
+    default_if=$(ip -o -4 route show default | awk '$5 != "tailscale0" {print $5; exit}')
+    if [[ -n "$default_if" ]]; then
+      ip -o -4 route show dev "$default_if" proto kernel scope link | awk '$1 ~ /\// {print $1}' | paste -sd, -
+    fi
+  args:
+    executable: /bin/bash
+  register: homelab_tailscale_detected_routes
+  changed_when: false
+  when:
+    - tailscale_enabled | default(false)
+    - (tailscale_advertise_routes | default([])) | length == 0
+    - tailscale_auto_advertise_lan_route | default(true) | bool
+
+- name: Definir rotas desejadas e argumentos do Tailscale
+  ansible.builtin.set_fact:
+    homelab_tailscale_routes_list: >-
+      {{
+        tailscale_advertise_routes
+        if ((tailscale_advertise_routes | default([])) | length > 0)
+        else (
+          (homelab_tailscale_detected_routes.stdout | default('') | trim).split(',')
+          | reject('equalto', '') | list
+          if (tailscale_auto_advertise_lan_route | default(true) | bool)
+          else []
+        )
+      }}
+  when: tailscale_enabled | default(false)
+
+- name: Verificar estado atual do Tailscale
+  ansible.builtin.command:
+    cmd: tailscale status --json
+  register: homelab_tailscale_status_raw
+  changed_when: false
+  failed_when: false
+  when: tailscale_enabled | default(false)
+
+- name: Extrair estado de autenticação do Tailscale
+  ansible.builtin.set_fact:
+    homelab_tailscale_backend_state: >-
+      {{
+        (homelab_tailscale_status_raw.stdout | from_json).BackendState | default('Unknown')
+        if ((homelab_tailscale_status_raw.stdout | default('') | trim).startswith('{'))
+        else 'Unknown'
+      }}
+  when: tailscale_enabled | default(false)
+
+- name: Verificar preferências atuais do Tailscale quando já conectado
+  ansible.builtin.command:
+    cmd: tailscale debug prefs
+  register: homelab_tailscale_prefs_raw
+  changed_when: false
+  failed_when: false
+  when:
+    - tailscale_enabled | default(false)
+    - homelab_tailscale_backend_state == 'Running'
+
+- name: Aplicar configurações declaradas no Tailscale já autenticado
+  ansible.builtin.shell: |
+    python3 - <<'PY'
+    import json, subprocess, sys
+
+    prefs_raw = {{ homelab_tailscale_prefs_raw.stdout | default('{}') | to_json }}
+    try:
+        prefs = json.loads(prefs_raw)
+    except Exception:
+        prefs = {}
+
+    desired_hostname = {{ (tailscale_hostname | default(homelab_hostname)) | to_json }}
+    desired_accept_dns = {{ (tailscale_accept_dns | default(false) | bool) | to_json }}
+    desired_ssh = {{ (tailscale_ssh | default(false) | bool) | to_json }}
+    desired_exit = {{ (tailscale_advertise_exit_node | default(true) | bool) | to_json }}
+    desired_lan = {{ homelab_tailscale_routes_list | to_json }}
+
+    expected_routes = sorted(set(desired_lan + (["0.0.0.0/0", "::/0"] if desired_exit else [])))
+    current_routes = sorted(set(prefs.get("AdvertiseRoutes") or []))
+
+    needs_update = (
+        (prefs.get("Hostname") or "") != desired_hostname
+        or bool(prefs.get("CorpDNS", True)) != desired_accept_dns
+        or bool(prefs.get("RunSSH", False)) != desired_ssh
+        or current_routes != expected_routes
+    )
+
+    if not needs_update:
+        print("NOCHANGE")
+        sys.exit(0)
+
+    cmd = [
+        "tailscale", "set",
+        f"--hostname={desired_hostname}",
+        f"--accept-dns={'true' if desired_accept_dns else 'false'}",
+        f"--ssh={'true' if desired_ssh else 'false'}",
+        f"--advertise-exit-node={'true' if desired_exit else 'false'}",
+        f"--advertise-routes={','.join(desired_lan)}",
+    ]
+    subprocess.run(cmd, check=True)
+    print("CHANGED")
+    PY
+  args:
+    executable: /bin/bash
+  register: homelab_tailscale_apply
+  changed_when: "'CHANGED' in homelab_tailscale_apply.stdout"
+  when:
+    - tailscale_enabled | default(false)
+    - homelab_tailscale_backend_state == 'Running'
+
+- name: Autenticar Tailscale automaticamente usando Auth Key do Vault
+  ansible.builtin.command:
+    argv: >-
+      {{
+        [
+          'tailscale', 'up',
+          '--auth-key=' ~ tailscale_auth_key,
+          '--hostname=' ~ (tailscale_hostname | default(homelab_hostname)),
+          '--accept-dns=' ~ ('true' if (tailscale_accept_dns | default(false) | bool) else 'false')
+        ]
+        + (['--ssh'] if (tailscale_ssh | default(false) | bool) else [])
+        + (['--advertise-exit-node'] if (tailscale_advertise_exit_node | default(true) | bool) else [])
+        + (['--advertise-routes=' ~ (homelab_tailscale_routes_list | join(','))] if (homelab_tailscale_routes_list | length > 0) else [])
+      }}
+  no_log: true
+  when:
+    - tailscale_enabled | default(false)
+    - homelab_tailscale_backend_state != 'Running'
+    - (tailscale_auth_key | default('')) | length > 0
+
+- name: Iniciar autenticação interativa do Tailscale quando não há Auth Key no Vault
+  ansible.builtin.command:
+    argv: >-
+      {{
+        [
+          'tailscale', 'up',
+          '--timeout=5s',
+          '--hostname=' ~ (tailscale_hostname | default(homelab_hostname)),
+          '--accept-dns=' ~ ('true' if (tailscale_accept_dns | default(false) | bool) else 'false')
+        ]
+        + (['--ssh'] if (tailscale_ssh | default(false) | bool) else [])
+        + (['--advertise-exit-node'] if (tailscale_advertise_exit_node | default(true) | bool) else [])
+        + (['--advertise-routes=' ~ (homelab_tailscale_routes_list | join(','))] if (homelab_tailscale_routes_list | length > 0) else [])
+      }}
+  register: homelab_tailscale_manual_up
+  changed_when: false
+  failed_when: false
+  when:
+    - tailscale_enabled | default(false)
+    - homelab_tailscale_backend_state != 'Running'
+    - (tailscale_auth_key | default('')) | length == 0
+
+- name: Exibir link de autenticação manual do Tailscale caso ainda não esteja conectado
+  ansible.builtin.debug:
+    msg: >-
+      Tailscale instalado e aguardando login.
+      {{
+        (
+          (homelab_tailscale_manual_up.stdout | default('')) ~ ' ' ~ (homelab_tailscale_manual_up.stderr | default(''))
+        ) | regex_search('https://login\.tailscale\.com/\S+')
+        | default('Execute `sudo tailscale up` no servidor ou defina `tailscale_auth_key` no Vault.', true)
+      }}
+  when:
+    - tailscale_enabled | default(false)
+    - homelab_tailscale_backend_state != 'Running'
+    - (tailscale_auth_key | default('')) | length == 0
