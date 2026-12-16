@@ -5,9 +5,25 @@
     return_content: true
   register: homelab_jellyfin_public_info
   until: homelab_jellyfin_public_info.status == 200
-  retries: 15
+  retries: 30
   delay: 2
   changed_when: false
+
+- name: Verificar se o assistente inicial do Jellyfin ainda está pendente
+  ansible.builtin.uri:
+    url: http://127.0.0.1:8096/Startup/Configuration
+    method: GET
+    status_code: [200, 401, 403]
+  register: homelab_jellyfin_startup_probe
+  changed_when: false
+
+- name: Definir necessidade de executar assistente inicial do Jellyfin
+  ansible.builtin.set_fact:
+    homelab_jellyfin_needs_wizard: >-
+      {{
+        (homelab_jellyfin_startup_probe.status == 200)
+        and not (homelab_jellyfin_public_info.json.get('StartupWizardCompleted', false) | bool)
+      }}
 
 - name: Configurar idioma e país iniciais do Jellyfin
   ansible.builtin.uri:
@@ -21,7 +37,15 @@
       PreferredMetadataLanguage: pt
     status_code: [200, 204]
   changed_when: true
-  when: not (homelab_jellyfin_public_info.json.StartupWizardCompleted | bool)
+  when: homelab_jellyfin_needs_wizard | bool
+
+- name: Preparar contexto de usuário inicial do Jellyfin
+  ansible.builtin.uri:
+    url: http://127.0.0.1:8096/Startup/User
+    method: GET
+    status_code: [200, 204, 404]
+  changed_when: false
+  when: homelab_jellyfin_needs_wizard | bool
 
 - name: Configurar usuário administrador inicial do Jellyfin
   ansible.builtin.uri:
@@ -33,8 +57,20 @@
       Password: "{{ samba_passwords[homelab_jellyfin_admin_user | default('obertobr')] }}"
     status_code: [200, 204]
   changed_when: true
-  when: not (homelab_jellyfin_public_info.json.StartupWizardCompleted | bool)
+  when: homelab_jellyfin_needs_wizard | bool
   no_log: true
+
+- name: Configurar acesso remoto padrão no assistente inicial do Jellyfin
+  ansible.builtin.uri:
+    url: http://127.0.0.1:8096/Startup/RemoteAccess
+    method: POST
+    body_format: json
+    body:
+      EnableRemoteAccess: true
+      EnableAutomaticPortMapping: false
+    status_code: [200, 204, 404]
+  changed_when: true
+  when: homelab_jellyfin_needs_wizard | bool
 
 - name: Concluir assistente inicial do Jellyfin
   ansible.builtin.uri:
@@ -42,7 +78,7 @@
     method: POST
     status_code: [200, 204]
   changed_when: true
-  when: not (homelab_jellyfin_public_info.json.StartupWizardCompleted | bool)
+  when: homelab_jellyfin_needs_wizard | bool
 
 - name: Autenticar na API do Jellyfin
   ansible.builtin.uri:
@@ -88,7 +124,7 @@
     - >-
       (
         homelab_jellyfin_libraries.json
-        | map(attribute='Locations')
+        | map(attribute='Locations', default=[])
         | flatten
         | select('equalto', '/media')
         | list
