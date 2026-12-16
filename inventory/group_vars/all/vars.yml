@@ -61,6 +61,7 @@ homelab_nginx_services:
     upstream: http://127.0.0.1:8096
     description: Streaming de filmes, séries e músicas
     auth: true
+    sso_mode: jellyfin
     websocket: true
     buffering: false
   - name: Home Assistant
@@ -87,6 +88,7 @@ homelab_nginx_services:
     upstream: http://127.0.0.1:9000
     description: Gerenciamento de containers Docker
     auth: true
+    sso_mode: portainer
     websocket: true
   - name: FileBrowser
     subdomain: files

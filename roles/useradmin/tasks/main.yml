@@ -85,6 +85,23 @@
   changed_when: "'CHANGED' in homelab_managed_users_sync.stdout"
   no_log: true
 
+- name: Sincronizar credenciais de SSO dos serviços compatíveis
+  ansible.builtin.copy:
+    content: >-
+      {{
+        {
+          'portainer_user': homelab_portainer_admin_user | default('obertobr'),
+          'portainer_password': samba_passwords[homelab_portainer_admin_user | default('obertobr')],
+          'jellyfin_user': homelab_jellyfin_admin_user | default('obertobr'),
+          'jellyfin_password': samba_passwords[homelab_jellyfin_admin_user | default('obertobr')]
+        } | to_json
+      }}
+    dest: /etc/homelab/service_sso.json
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+
 - name: Instalar script sincronizador de usuários e permissões
   ansible.builtin.template:
     src: homelab-sync-users.py.j2

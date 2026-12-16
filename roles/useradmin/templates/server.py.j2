@@ -16,6 +16,7 @@ import bcrypt
 
 MANAGED_PATH = "/etc/homelab/managed_users.json"
 EXTRA_PATH = "/etc/homelab/extra_users.json"
+SSO_CREDS_PATH = "/etc/homelab/service_sso.json"
 TINYAUTH_USERS_PATH = "{{ homelab_docker_dir | default('/opt/homelab') }}/auth/data/users.txt"
 SECRET_PATH = "/etc/homelab/local_auth.secret"
 SYNC_BIN = "/usr/local/sbin/homelab-sync-users"
@@ -287,6 +288,153 @@ class AdminHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", "0")
         self.end_headers()
 
+    def get_cookie_value(self, name):
+        raw = self.headers.get("Cookie", "")
+        for part in raw.split(";"):
+            part = part.strip()
+            if part.startswith(name + "="):
+                return part.split("=", 1)[1]
+        return ""
+
+    def proxy_local_get(self, host, port, path, forward_cookie=True, extra_set_cookie=None):
+        conn = http.client.HTTPConnection(host, port, timeout=10)
+        headers = {"Accept-Encoding": "identity"}
+        if forward_cookie and self.headers.get("Cookie"):
+            headers["Cookie"] = self.headers.get("Cookie")
+        try:
+            conn.request("GET", path, headers=headers)
+            resp = conn.getresponse()
+            body = resp.read()
+            status = resp.status
+            resp_headers = resp.getheaders()
+        finally:
+            conn.close()
+
+        self.send_response(status)
+        for k, v in resp_headers:
+            kl = k.lower()
+            if kl in ("transfer-encoding", "connection", "content-length"):
+                continue
+            self.send_header(k, v)
+        if extra_set_cookie:
+            self.send_header("Set-Cookie", extra_set_cookie)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        if body:
+            self.wfile.write(body)
+
+    def handle_portainer_sso(self):
+        existing_cookie = self.get_cookie_value("portainer_api_key")
+        need_login = not existing_cookie
+        if not need_login:
+            conn = http.client.HTTPConnection("127.0.0.1", 9000, timeout=5)
+            try:
+                conn.request("GET", "/api/users/me", headers={"Cookie": f"portainer_api_key={existing_cookie}"})
+                r = conn.getresponse()
+                r.read()
+                need_login = r.status != 200
+            except Exception:
+                need_login = True
+            finally:
+                conn.close()
+
+        set_cookie_hdr = None
+        if need_login:
+            creds = load_json(SSO_CREDS_PATH, {})
+            payload = json.dumps({
+                "username": creds.get("portainer_user", "obertobr"),
+                "password": creds.get("portainer_password", ""),
+            }).encode("utf-8")
+            conn = http.client.HTTPConnection("127.0.0.1", 9000, timeout=5)
+            try:
+                conn.request("POST", "/api/auth", body=payload, headers={"Content-Type": "application/json"})
+                resp = conn.getresponse()
+                raw = resp.read()
+                if resp.status == 200:
+                    jwt_tok = json.loads(raw.decode("utf-8")).get("jwt", "")
+                    if jwt_tok:
+                        set_cookie_hdr = f"portainer_api_key={jwt_tok}; Path=/; HttpOnly; SameSite=Lax; Secure"
+            except Exception:
+                set_cookie_hdr = None
+            finally:
+                conn.close()
+
+        self.proxy_local_get("127.0.0.1", 9000, "/", forward_cookie=False, extra_set_cookie=set_cookie_hdr)
+
+    def send_jellyfin_sso_page(self):
+        creds = load_json(SSO_CREDS_PATH, {})
+        payload = json.dumps({
+            "Username": creds.get("jellyfin_user", "obertobr"),
+            "Pw": creds.get("jellyfin_password", ""),
+        }).encode("utf-8")
+        auth_hdr = 'MediaBrowser Client="Homelab Web", Device="Browser", DeviceId="homelab-web", Version="10.0.0"'
+        conn = http.client.HTTPConnection("127.0.0.1", 8096, timeout=8)
+        try:
+            conn.request("POST", "/Users/AuthenticateByName", body=payload, headers={
+                "Content-Type": "application/json",
+                "Authorization": auth_hdr,
+            })
+            resp = conn.getresponse()
+            raw = resp.read()
+            if resp.status != 200:
+                self.send_response(302)
+                self.send_header("Location", "/web/")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            auth_data = json.loads(raw.decode("utf-8"))
+        finally:
+            conn.close()
+
+        server_id = auth_data.get("ServerId", "")
+        user_id = (auth_data.get("User") or {}).get("Id", "")
+        access_token = auth_data.get("AccessToken", "")
+        html_doc = """<!doctype html>
+<html lang="pt-BR"><head><meta charset="utf-8"><title>Jellyfin</title></head>
+<body style="font-family:system-ui;background:#111827;color:#f3f4f6;padding:2rem">
+Conectando ao Jellyfin...
+<script>
+(function() {
+  try {
+    var raw = localStorage.getItem("jellyfin_credentials") || "{}";
+    var data = JSON.parse(raw);
+    if (!Array.isArray(data.Servers)) data.Servers = [];
+    var srvId = __SERVER_ID__;
+    data.Servers = data.Servers.filter(function(s) { return s && s.Id !== srvId; });
+    data.Servers.unshift({
+      Id: srvId,
+      UserId: __USER_ID__,
+      AccessToken: __ACCESS_TOKEN__,
+      DateLastAccessed: Date.now(),
+      ManualAddress: window.location.origin,
+      LastConnectionMode: 2
+    });
+    localStorage.setItem("jellyfin_credentials", JSON.stringify(data));
+  } catch (e) {}
+  window.location.replace("/web/");
+})();
+</script>
+</body></html>""".replace("__SERVER_ID__", json.dumps(server_id)).replace("__USER_ID__", json.dumps(user_id)).replace("__ACCESS_TOKEN__", json.dumps(access_token)).encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Set-Cookie", "homelab_jf_sso=1; Path=/; HttpOnly; SameSite=Lax; Secure")
+        self.send_header("Content-Length", str(len(html_doc)))
+        self.end_headers()
+        self.wfile.write(html_doc)
+
+    def handle_jellyfin_sso(self, web_route=False):
+        if self.get_cookie_value("homelab_jf_sso") != "1":
+            self.send_jellyfin_sso_page()
+            return
+        if web_route:
+            self.proxy_local_get("127.0.0.1", 8096, "/web/", forward_cookie=True)
+            return
+        self.send_response(302)
+        self.send_header("Location", "/web/")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
     def do_GET(self):
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
@@ -311,6 +459,15 @@ class AdminHandler(BaseHTTPRequestHandler):
             self.send_header("Location", "/_local_auth/login")
             self.send_header("Content-Length", "0")
             self.end_headers()
+            return
+        if path == "/sso/portainer/entry":
+            self.handle_portainer_sso()
+            return
+        if path == "/sso/jellyfin/entry":
+            self.handle_jellyfin_sso(web_route=False)
+            return
+        if path == "/sso/jellyfin/web":
+            self.handle_jellyfin_sso(web_route=True)
             return
         if path == "/portal/me":
             user = self.headers.get("X-Tinyauth-User", "").strip()
@@ -338,9 +495,9 @@ class AdminHandler(BaseHTTPRequestHandler):
                 {"id": "files", "label": "FileBrowser", "note": "Entra na própria conta do usuário"},
                 {"id": "logs", "label": "GoAccess (Logs)", "note": "1 login pelo Tinyauth"},
                 {"id": "painel", "label": "Beszel (Monitoramento)", "note": "Auto-login como obertobr"},
-                {"id": "jellyfin", "label": "Jellyfin", "note": "Libera acesso no portal (mantém 2º login)"},
+                {"id": "jellyfin", "label": "Jellyfin", "note": "Auto-login como obertobr"},
                 {"id": "home", "label": "Home Assistant", "note": "Exibe atalho no portal"},
-                {"id": "docker", "label": "Portainer (Docker)", "note": "Libera acesso no portal (mantém 2º login)"},
+                {"id": "docker", "label": "Portainer (Docker)", "note": "Auto-login como obertobr"},
                 {"id": "cockpit", "label": "Cockpit", "note": "Libera acesso no portal (mantém 2º login)"},
             ]
             self.send_json(200, {
