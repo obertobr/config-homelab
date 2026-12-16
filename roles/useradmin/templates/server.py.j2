@@ -7,6 +7,7 @@ import http.client
 import json
 import os
 import re
+import secrets
 import subprocess
 import time
 import urllib.parse
@@ -377,7 +378,8 @@ class AdminHandler(BaseHTTPRequestHandler):
             "Username": creds.get("jellyfin_user", "obertobr"),
             "Pw": creds.get("jellyfin_password", ""),
         }).encode("utf-8")
-        auth_hdr = 'MediaBrowser Client="Homelab Web", Device="Browser", DeviceId="homelab-web", Version="10.0.0"'
+        dev_id = f"homelab-web-{secrets.token_hex(8)}"
+        auth_hdr = f'MediaBrowser Client="Homelab Web", Device="Browser", DeviceId="{dev_id}", Version="10.0.0"'
         conn = http.client.HTTPConnection("127.0.0.1", 8096, timeout=8)
         try:
             conn.request("POST", "/Users/AuthenticateByName", body=payload, headers={
@@ -433,12 +435,56 @@ Conectando ao Jellyfin...
         self.end_headers()
         self.wfile.write(html_doc)
 
-    def handle_jellyfin_sso(self, web_route=False):
-        if self.get_cookie_value("homelab_jf_sso") != "1":
+    def proxy_jellyfin_web_index(self):
+        conn = http.client.HTTPConnection("127.0.0.1", 8096, timeout=10)
+        headers = {"Accept-Encoding": "identity"}
+        if self.headers.get("Cookie"):
+            headers["Cookie"] = self.headers.get("Cookie")
+        try:
+            conn.request("GET", "/web/index.html", headers=headers)
+            resp = conn.getresponse()
+            raw = resp.read()
+            status = resp.status
+            resp_headers = resp.getheaders()
+        finally:
+            conn.close()
+
+        guard = (
+            "<script>(function(){"
+            "function go(){var t=Number(sessionStorage.getItem('_hl_jf_try')||0);"
+            "if(Date.now()-t>5000){sessionStorage.setItem('_hl_jf_try',String(Date.now()));"
+            "window.location.replace('/_homelab_jf_sso');}}"
+            "try{var c=JSON.parse(localStorage.getItem('jellyfin_credentials')||'{}');"
+            "var ok=Array.isArray(c.Servers)&&c.Servers.some(function(s){return s&&s.AccessToken;});"
+            "if(!ok){go();return;}}catch(e){go();return;}"
+            "function chk(){if(window.location.hash.indexOf('login')!==-1){go();}}"
+            "window.addEventListener('hashchange',chk);"
+            "window.addEventListener('popstate',chk);"
+            "setInterval(chk,500);chk();"
+            "})();</script>"
+        )
+        text = raw.decode("utf-8", errors="replace")
+        if "<head>" in text:
+            text = text.replace("<head>", "<head>" + guard, 1)
+        body = text.encode("utf-8")
+
+        self.send_response(status)
+        for k, v in resp_headers:
+            kl = k.lower()
+            if kl in ("transfer-encoding", "connection", "content-length", "etag", "last-modified", "cache-control"):
+                continue
+            self.send_header(k, v)
+        self.send_header("Cache-Control", "no-store, no-cache, must-revalidate")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def handle_jellyfin_sso(self, web_route=False, force=False):
+        if force or self.get_cookie_value("homelab_jf_sso") != "1":
             self.send_jellyfin_sso_page()
             return
         if web_route:
-            self.proxy_local_get("127.0.0.1", 8096, "/web/", forward_cookie=True)
+            self.proxy_jellyfin_web_index()
             return
         self.send_response(302)
         self.send_header("Location", "/web/")
@@ -475,6 +521,9 @@ Conectando ao Jellyfin...
             return
         if path == "/sso/jellyfin/entry":
             self.handle_jellyfin_sso(web_route=False)
+            return
+        if path == "/sso/jellyfin/force":
+            self.handle_jellyfin_sso(web_route=False, force=True)
             return
         if path == "/sso/jellyfin/web":
             self.handle_jellyfin_sso(web_route=True)

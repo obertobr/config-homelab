@@ -311,7 +311,27 @@ server {
         proxy_set_header Host $http_host;
     }
 
+    location = /_homelab_jf_sso {
+        auth_request /_tinyauth;
+        auth_request_set $tinyauth_redirect $upstream_http_x_tinyauth_location;
+        error_page 401 = @tinyauth_login;
+        error_page 403 = @homelab_forbidden;
+
+        proxy_pass http://127.0.0.1:8095/sso/jellyfin/force;
+        proxy_set_header Host $http_host;
+    }
+
     location = /web/ {
+        auth_request /_tinyauth;
+        auth_request_set $tinyauth_redirect $upstream_http_x_tinyauth_location;
+        error_page 401 = @tinyauth_login;
+        error_page 403 = @homelab_forbidden;
+
+        proxy_pass http://127.0.0.1:8095/sso/jellyfin/web;
+        proxy_set_header Host $http_host;
+    }
+
+    location = /web/index.html {
         auth_request /_tinyauth;
         auth_request_set $tinyauth_redirect $upstream_http_x_tinyauth_location;
         error_page 401 = @tinyauth_login;
