@@ -19,6 +19,15 @@
   changed_when: false
   failed_when: false
 
+- name: Detectar discos físicos para monitoramento SMART no Beszel Agent
+  ansible.builtin.shell: |
+    set -euo pipefail
+    lsblk -dnpo NAME,TYPE | awk '$2 == "disk" {print $1}' | grep -Ev '^/dev/(loop|zram|ram|sr)' || true
+  args:
+    executable: /bin/bash
+  register: homelab_monitoring_block_devices
+  changed_when: false
+
 - name: Verificar se o Beszel Hub já está respondendo
   ansible.builtin.uri:
     url: http://127.0.0.1:8090/api/health
@@ -131,3 +140,150 @@
     project_src: "{{ homelab_docker_dir | default('/opt/homelab') }}/monitoring"
     state: present
   when: homelab_beszel_auth.status == 200
+
+- name: Sincronizar servidor SMTP do Beszel via PocketBase API
+  ansible.builtin.shell: |
+    python3 - <<'PY'
+    import hashlib, json, os, sys, urllib.request
+
+    base = "http://127.0.0.1:8090"
+    identity = os.environ["BESZEL_ADMIN_EMAIL"]
+    admin_pw = os.environ["BESZEL_ADMIN_PW"]
+    smtp_cfg = json.loads(os.environ["BESZEL_SMTP_JSON"])
+    smtp_pw = os.environ.get("BESZEL_SMTP_PW", "")
+    hash_path = os.environ["BESZEL_SMTP_HASH_PATH"]
+
+    def pb_req(method, path, token=None, payload=None):
+        headers = {"Content-Type": "application/json"}
+        if token:
+            headers["Authorization"] = token
+        data = json.dumps(payload).encode() if payload is not None else None
+        req = urllib.request.Request(base + path, data=data, headers=headers, method=method)
+        with urllib.request.urlopen(req, timeout=10) as r:
+            return json.loads(r.read().decode())
+
+    auth = pb_req("POST", "/api/collections/_superusers/auth-with-password", payload={"identity": identity, "password": admin_pw})
+    token = auth["token"]
+    current = pb_req("GET", "/api/settings", token=token)
+    cur_smtp = current.get("smtp") or {}
+    cur_meta = current.get("meta") or {}
+
+    pw_hash = hashlib.sha256(smtp_pw.encode()).hexdigest() if smtp_pw else ""
+    old_hash = open(hash_path, "r", encoding="utf-8").read().strip() if os.path.exists(hash_path) else ""
+
+    sender_addr = smtp_cfg["sender_address"] or smtp_cfg["username"]
+    needs_update = (
+        bool(cur_smtp.get("enabled")) != bool(smtp_cfg["enabled"])
+        or (cur_smtp.get("host") or "") != smtp_cfg["host"]
+        or int(cur_smtp.get("port") or 0) != int(smtp_cfg["port"])
+        or bool(cur_smtp.get("tls")) != bool(smtp_cfg["tls"])
+        or (cur_smtp.get("username") or "") != smtp_cfg["username"]
+        or (cur_meta.get("senderName") or "") != smtp_cfg["sender_name"]
+        or (cur_meta.get("senderAddress") or "") != sender_addr
+        or (pw_hash and pw_hash != old_hash)
+    )
+
+    if not needs_update:
+        print("NOCHANGE")
+        sys.exit(0)
+
+    smtp_payload = {
+        "enabled": bool(smtp_cfg["enabled"]),
+        "host": smtp_cfg["host"],
+        "port": int(smtp_cfg["port"]),
+        "tls": bool(smtp_cfg["tls"]),
+        "username": smtp_cfg["username"],
+        "authMethod": "PLAIN",
+    }
+    if smtp_pw:
+        smtp_payload["password"] = smtp_pw
+
+    pb_req("PATCH", "/api/settings", token=token, payload={
+        "meta": {
+            **cur_meta,
+            "senderName": smtp_cfg["sender_name"],
+            "senderAddress": sender_addr,
+        },
+        "smtp": {
+            **cur_smtp,
+            **smtp_payload,
+        },
+    })
+
+    if pw_hash:
+        with open(hash_path, "w", encoding="utf-8") as f:
+            f.write(pw_hash + "\n")
+        os.chmod(hash_path, 0o600)
+
+    print("CHANGED")
+    PY
+  args:
+    executable: /bin/bash
+  environment:
+    BESZEL_ADMIN_EMAIL: "{{ homelab_beszel_email | default('obertobr@' + (homelab_domain | default('homelab.local'))) }}"
+    BESZEL_ADMIN_PW: "{{ samba_passwords[homelab_beszel_user | default('obertobr')] }}"
+    BESZEL_SMTP_PW: "{{ beszel_smtp_password | default('') }}"
+    BESZEL_SMTP_HASH_PATH: "{{ homelab_docker_dir | default('/opt/homelab') }}/monitoring/.smtp_hash"
+    BESZEL_SMTP_JSON: >-
+      {{
+        {
+          'enabled': (homelab_beszel_smtp_enabled | default(false) | bool),
+          'host': (homelab_beszel_smtp_host | default('smtp.gmail.com')),
+          'port': (homelab_beszel_smtp_port | default(587) | int),
+          'tls': (homelab_beszel_smtp_tls | default(false) | bool),
+          'username': (homelab_beszel_smtp_username | default('')),
+          'sender_name': (homelab_beszel_smtp_sender_name | default('Homelab Beszel')),
+          'sender_address': (homelab_beszel_smtp_sender_address | default(''))
+        } | to_json
+      }}
+  no_log: true
+  register: homelab_beszel_smtp_sync
+  changed_when: "'CHANGED' in homelab_beszel_smtp_sync.stdout"
+  when:
+    - homelab_beszel_auth.status == 200
+    - homelab_beszel_smtp_enabled | default(false) | bool
+
+- name: Sincronizar e-mails de notificação do usuário no Beszel
+  ansible.builtin.shell: |
+    python3 - <<'PY'
+    import json, os, sys, urllib.parse, urllib.request
+
+    base = "http://127.0.0.1:8090"
+    token = os.environ["BESZEL_USER_TOKEN"]
+    user_id = os.environ["BESZEL_USER_ID"]
+    desired_emails = json.loads(os.environ["BESZEL_NOTIFY_EMAILS"])
+
+    def pb_req(method, path, payload=None):
+        headers = {"Content-Type": "application/json", "Authorization": token}
+        data = json.dumps(payload).encode() if payload is not None else None
+        req = urllib.request.Request(base + path, data=data, headers=headers, method=method)
+        with urllib.request.urlopen(req, timeout=10) as r:
+            return json.loads(r.read().decode())
+
+    flt = urllib.parse.quote(f'user="{user_id}"')
+    res = pb_req("GET", f"/api/collections/user_settings/records?filter={flt}")
+    items = res.get("items") or []
+    if items:
+        rec = items[0]
+        cur_settings = rec.get("settings") or {}
+        if (cur_settings.get("emails") or []) == desired_emails:
+            print("NOCHANGE")
+            sys.exit(0)
+        new_settings = {**cur_settings, "emails": desired_emails}
+        pb_req("PATCH", f"/api/collections/user_settings/records/{rec['id']}", payload={"settings": new_settings})
+        print("CHANGED")
+    else:
+        pb_req("POST", "/api/collections/user_settings/records", payload={"user": user_id, "settings": {"emails": desired_emails}})
+        print("CHANGED")
+    PY
+  args:
+    executable: /bin/bash
+  environment:
+    BESZEL_USER_TOKEN: "{{ homelab_beszel_auth.json.token }}"
+    BESZEL_USER_ID: "{{ homelab_beszel_auth.json.record.id }}"
+    BESZEL_NOTIFY_EMAILS: "{{ (homelab_beszel_notify_emails | default([])) | to_json }}"
+  register: homelab_beszel_emails_sync
+  changed_when: "'CHANGED' in homelab_beszel_emails_sync.stdout"
+  when:
+    - homelab_beszel_auth.status == 200
+    - (homelab_beszel_notify_emails | default([])) | length > 0

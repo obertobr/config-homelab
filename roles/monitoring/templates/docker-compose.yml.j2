@@ -17,9 +17,18 @@ services:
 {% if homelab_beszel_agent_enabled | default(false) %}
 
   beszel-agent:
-    image: henrygd/beszel-agent:latest
+    image: henrygd/beszel-agent:alpine
     container_name: beszel-agent
     network_mode: host
+    cap_add:
+      - SYS_RAWIO
+      - SYS_ADMIN
+{% if (homelab_monitoring_block_devices.stdout_lines | default([])) | length > 0 %}
+    devices:
+{% for dev in homelab_monitoring_block_devices.stdout_lines %}
+      - {{ dev }}:{{ dev }}
+{% endfor %}
+{% endif %}
     volumes:
       - {{ homelab_docker_dir | default('/opt/homelab') }}/monitoring/beszel_agent_data:/var/lib/beszel-agent
       - {{ homelab_docker_dir | default('/opt/homelab') }}/monitoring/beszel_socket:/beszel_socket
