@@ -74,6 +74,7 @@ homelab_nginx_services:
     upstream: http://127.0.0.1:8090
     description: Monitoramento de CPU, RAM, temperatura e discos
     auth: true
+    proxy_email_header: X-Beszel-Email
     websocket: true
   - name: Cockpit
     subdomain: cockpit
@@ -110,12 +111,20 @@ homelab_users:
   - name: pai
     groups:
       - geral
+    services:
+      - files
+      - jellyfin
+      - home
     admin: false
 
   - name: amigos
     groups:
       - geral
       - canal
+    services:
+      - files
+      - jellyfin
+      - home
     admin: false
 
 homelab_service_users:

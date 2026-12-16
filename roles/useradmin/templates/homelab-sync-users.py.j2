@@ -1,0 +1,295 @@
+#!/usr/bin/env python3
+import fcntl
+import json
+import os
+import shutil
+import subprocess
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+MANAGED_PATH = "/etc/homelab/managed_users.json"
+EXTRA_PATH = "/etc/homelab/extra_users.json"
+PROVISIONED_PATH = "/etc/homelab/provisioned_extra_users.json"
+SAMBA_EXTRA_PATH = "/etc/samba/homelab-extra.conf"
+TINYAUTH_USERS_PATH = "{{ homelab_docker_dir | default('/opt/homelab') }}/auth/data/users.txt"
+STORAGE_ROOT = "/mnt/disk"
+FILEBROWSER_URL = "http://127.0.0.1:8085"
+LOCK_PATH = "/run/homelab-sync-users.lock"
+
+
+def run(cmd, check=True, input_text=None):
+    return subprocess.run(
+        cmd,
+        input=input_text,
+        text=True,
+        capture_output=True,
+        check=check,
+    )
+
+
+def load_json(path, default):
+    if not os.path.exists(path):
+        return default
+    with open(path, "r", encoding="utf-8") as f:
+        return json.load(f)
+
+
+def write_atomic(path, content, mode=0o600):
+    old = None
+    if os.path.exists(path):
+        with open(path, "r", encoding="utf-8") as f:
+            old = f.read()
+    if old == content:
+        os.chmod(path, mode)
+        return False
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(content)
+    os.chmod(tmp, mode)
+    os.replace(tmp, path)
+    return True
+
+
+def fb_request(method, path, user, groups="", payload=None):
+    url = f"{FILEBROWSER_URL}{path}"
+    data = None
+    headers = {"X-Forwarded-User": user}
+    if groups:
+        headers["X-Forwarded-Groups"] = groups
+    if payload is not None:
+        data = json.dumps(payload).encode("utf-8")
+        headers["Content-Type"] = "application/json"
+    req = urllib.request.Request(url, data=data, headers=headers, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            raw = resp.read().decode("utf-8")
+            return resp.status, (json.loads(raw) if raw.strip().startswith(("{", "[")) else raw)
+    except urllib.error.HTTPError as e:
+        raw = e.read().decode("utf-8", errors="replace")
+        return e.code, raw
+
+
+def wait_filebrowser():
+    for _ in range(15):
+        try:
+            with urllib.request.urlopen(f"{FILEBROWSER_URL}/", timeout=2) as resp:
+                if resp.status < 500:
+                    return True
+        except Exception:
+            time.sleep(1)
+    return False
+
+
+def sync_extra_linux_and_folders(managed, extra_users, provisioned):
+    changed = False
+    managed_names = {u["name"] for u in managed.get("users", [])}
+    managed_groups = managed.get("groups", [])
+
+    for old_user in provisioned:
+        if old_user in extra_users or old_user in managed_names:
+            continue
+        run(["smbpasswd", "-x", old_user], check=False)
+        if run(["id", old_user], check=False).returncode == 0:
+            run(["userdel", old_user], check=False)
+            changed = True
+
+    for name, info in sorted(extra_users.items()):
+        if name in managed_names:
+            continue
+        if run(["id", name], check=False).returncode != 0:
+            run(["useradd", "-M", "-s", "/usr/sbin/nologin", name], check=True)
+            changed = True
+
+        desired_groups = [g for g in info.get("groups", []) if g in managed_groups]
+        cur = set(run(["id", "-nG", name], check=True).stdout.split())
+        for grp in desired_groups:
+            if grp not in cur:
+                run(["usermod", "-aG", grp, name], check=True)
+                changed = True
+        for grp in managed_groups:
+            if grp not in desired_groups and grp in cur and grp != name:
+                run(["gpasswd", "-d", name, grp], check=True)
+                changed = True
+
+        if info.get("personal_folder", True):
+            folder = os.path.join(STORAGE_ROOT, name)
+            if not os.path.isdir(folder):
+                os.makedirs(folder, mode=0o700, exist_ok=True)
+                changed = True
+            st = os.stat(folder)
+            uid = int(run(["id", "-u", name]).stdout.strip())
+            gid = int(run(["id", "-g", name]).stdout.strip())
+            if st.st_uid != uid or st.st_gid != gid:
+                os.chown(folder, uid, gid)
+                changed = True
+            if (st.st_mode & 0o777) != 0o700:
+                os.chmod(folder, 0o700)
+                changed = True
+            run(["setfacl", "-d", "-m", f"u:{name}:rwX", folder], check=True)
+
+    new_provisioned = sorted(extra_users.keys())
+    if write_atomic(PROVISIONED_PATH, json.dumps({"users": new_provisioned}, indent=2) + "\n"):
+        changed = True
+    return changed
+
+
+def sync_samba_extra(extra_users):
+    lines = []
+    for name, info in sorted(extra_users.items()):
+        if not info.get("personal_folder", True):
+            continue
+        lines.extend([
+            f"[{name}]",
+            f"    path = {STORAGE_ROOT}/{name}",
+            f"    valid users = {name}",
+            "    read only = no",
+            "    browseable = yes",
+            "",
+        ])
+    content = "\n".join(lines)
+    if write_atomic(SAMBA_EXTRA_PATH, content, mode=0o644):
+        run(["testparm", "-s"], check=True)
+        if run(["systemctl", "is-active", "--quiet", "smbd"], check=False).returncode == 0:
+            run(["systemctl", "reload", "smbd"], check=True)
+        return True
+    return False
+
+
+def sync_tinyauth_users(managed, extra_users):
+    entries = []
+    seen = set()
+    for u in managed.get("users", []):
+        name = u["name"]
+        h = u.get("bcrypt_hash", "")
+        if h and name not in seen:
+            entries.append(f"{name}:{h}")
+            seen.add(name)
+    for name, info in sorted(extra_users.items()):
+        h = info.get("bcrypt_hash", "")
+        if h and name not in seen:
+            entries.append(f"{name}:{h}")
+            seen.add(name)
+    content = "\n".join(entries) + ("\n" if entries else "")
+    os.makedirs(os.path.dirname(TINYAUTH_USERS_PATH), exist_ok=True)
+    if write_atomic(TINYAUTH_USERS_PATH, content, mode=0o600):
+        if run(["docker", "inspect", "-f", "{% raw %}{{.State.Running}}{% endraw %}", "tinyauth"], check=False).stdout.strip() == "true":
+            run(["docker", "restart", "tinyauth"], check=True)
+        return True
+    return False
+
+
+def sync_filebrowser(managed, extra_users, deleted_users):
+    if not wait_filebrowser():
+        return False
+    changed = False
+    admin_user = managed.get("admin_user", "obertobr")
+    all_groups = ",".join(list(managed.get("groups", [])) + ["admin"])
+    fb_request("GET", "/api/users?username=self", admin_user, all_groups)
+
+    all_active = []
+    for u in managed.get("users", []):
+        groups = list(u.get("groups", []))
+        if u.get("admin"):
+            groups.append("admin")
+        all_active.append((u["name"], groups, True))
+    for name, info in sorted(extra_users.items()):
+        all_active.append((name, list(info.get("groups", [])), info.get("personal_folder", True)))
+
+    for name, groups, _ in all_active:
+        fb_request("GET", "/api/users?username=self", name, ",".join(groups))
+
+    status, current_rules = fb_request("GET", "/api/access?source=srv", admin_user)
+    if status != 200 or not isinstance(current_rules, dict):
+        current_rules = {}
+
+    desired_rules = {
+        "/geral/": {"groups": ["geral"], "users": []},
+        "/midia/": {"groups": ["geral", "midia"], "users": []},
+        "/canal/": {"groups": ["canal"], "users": []},
+    }
+    for name, _, personal in all_active:
+        if personal:
+            desired_rules[f"/{name}/"] = {"groups": [], "users": [name]}
+
+    for path, want in desired_rules.items():
+        cur = current_rules.get(path, {})
+        cur_allow_g = set((cur.get("allow") or {}).get("groups", []))
+        cur_allow_u = set((cur.get("allow") or {}).get("users", []))
+        cur_deny_g = set((cur.get("deny") or {}).get("groups", []))
+        cur_deny_u = set((cur.get("deny") or {}).get("users", []))
+
+        for g in cur_allow_g - set(want["groups"]):
+            q = urllib.parse.urlencode({"source": "srv", "path": path, "ruleType": "allow", "ruleCategory": "group", "value": g})
+            fb_request("DELETE", f"/api/access?{q}", admin_user)
+            changed = True
+        for u in cur_allow_u - set(want["users"]):
+            q = urllib.parse.urlencode({"source": "srv", "path": path, "ruleType": "allow", "ruleCategory": "user", "value": u})
+            fb_request("DELETE", f"/api/access?{q}", admin_user)
+            changed = True
+        for g in cur_deny_g:
+            q = urllib.parse.urlencode({"source": "srv", "path": path, "ruleType": "deny", "ruleCategory": "group", "value": g})
+            fb_request("DELETE", f"/api/access?{q}", admin_user)
+            changed = True
+        for u in cur_deny_u:
+            q = urllib.parse.urlencode({"source": "srv", "path": path, "ruleType": "deny", "ruleCategory": "user", "value": u})
+            fb_request("DELETE", f"/api/access?{q}", admin_user)
+            changed = True
+
+        for g in want["groups"]:
+            if g not in cur_allow_g:
+                q = urllib.parse.urlencode({"source": "srv", "path": path})
+                fb_request("POST", f"/api/access?{q}", admin_user, payload={"allow": True, "ruleCategory": "group", "value": g})
+                changed = True
+        for u in want["users"]:
+            if u not in cur_allow_u:
+                q = urllib.parse.urlencode({"source": "srv", "path": path})
+                fb_request("POST", f"/api/access?{q}", admin_user, payload={"allow": True, "ruleCategory": "user", "value": u})
+                changed = True
+
+    active_names = {u[0] for u in all_active}
+    for path, rule in current_rules.items():
+        if path in desired_rules:
+            continue
+        for u in (rule.get("allow") or {}).get("users", []):
+            if u not in active_names:
+                q = urllib.parse.urlencode({"source": "srv", "path": path, "ruleType": "allow", "ruleCategory": "user", "value": u})
+                fb_request("DELETE", f"/api/access?{q}", admin_user)
+                changed = True
+
+    for old_user in deleted_users:
+        if old_user not in active_names:
+            q = urllib.parse.urlencode({"username": old_user})
+            st, _ = fb_request("DELETE", f"/api/users?{q}", admin_user)
+            if st == 200:
+                changed = True
+
+    return changed
+
+
+def main():
+    os.makedirs(os.path.dirname(LOCK_PATH), exist_ok=True)
+    with open(LOCK_PATH, "w", encoding="utf-8") as lockf:
+        fcntl.flock(lockf, fcntl.LOCK_EX)
+        managed = load_json(MANAGED_PATH, {"admin_user": "obertobr", "groups": [], "users": []})
+        extra_data = load_json(EXTRA_PATH, {"users": {}})
+        extra_users = extra_data.get("users", {})
+        provisioned = load_json(PROVISIONED_PATH, {"users": []}).get("users", [])
+        managed_names = {u["name"] for u in managed.get("users", [])}
+        deleted_users = [u for u in provisioned if u not in extra_users and u not in managed_names]
+
+        changed = False
+        if sync_extra_linux_and_folders(managed, extra_users, provisioned):
+            changed = True
+        if sync_samba_extra(extra_users):
+            changed = True
+        if sync_tinyauth_users(managed, extra_users):
+            changed = True
+        if sync_filebrowser(managed, extra_users, deleted_users):
+            changed = True
+        print("CHANGED" if changed else "OK")
+
+
+if __name__ == "__main__":
+    main()

@@ -17,41 +17,21 @@
     - ""
     - data
 
-- name: Sincronizar arquivo de usuários do Tinyauth com a senha do Vault
+- name: Garantir arquivo inicial de usuários do Tinyauth caso não exista
   ansible.builtin.shell: |
     python3 - <<'PY'
     import os, bcrypt
 
     users_file = os.environ["TINYAUTH_USERS_FILE"]
+    if os.path.exists(users_file):
+        raise SystemExit(0)
     username = os.environ["TINYAUTH_USER"]
     password = os.environ["TINYAUTH_PASSWORD"].encode("utf-8")
-
-    current_hash = None
-    if os.path.exists(users_file):
-        with open(users_file, "r", encoding="utf-8") as f:
-            for line in f:
-                line = line.strip()
-                if line.startswith(username + ":"):
-                    parts = line.split(":", 2)
-                    if len(parts) >= 2:
-                        current_hash = parts[1]
-                    break
-
-    valid = False
-    if current_hash:
-        try:
-            valid = bcrypt.checkpw(password, current_hash.encode("utf-8"))
-        except ValueError:
-            valid = False
-
-    if not valid:
-        new_hash = bcrypt.hashpw(password, bcrypt.gensalt(rounds=10)).decode("utf-8")
-        tmp = users_file + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            f.write(f"{username}:{new_hash}\n")
-        os.chmod(tmp, 0o600)
-        os.replace(tmp, users_file)
-        print("CHANGED")
+    new_hash = bcrypt.hashpw(password, bcrypt.gensalt(rounds=10)).decode("utf-8")
+    with open(users_file, "w", encoding="utf-8") as f:
+        f.write(f"{username}:{new_hash}\n")
+    os.chmod(users_file, 0o600)
+    print("CHANGED")
     PY
   args:
     executable: /bin/bash

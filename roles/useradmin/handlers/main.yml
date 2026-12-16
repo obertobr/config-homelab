@@ -1,0 +1,6 @@
+---
+- name: Reiniciar homelab-admin
+  ansible.builtin.systemd_service:
+    name: homelab-admin
+    daemon_reload: true
+    state: restarted

@@ -1,0 +1,297 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Gerenciar Usuários — {{ homelab_hostname | default('homelab') }}</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <style>
+    body { font-family: system-ui, sans-serif; background: #111827; color: #f3f4f6; margin: 0; padding: 2rem; }
+    main { max-width: 900px; margin: 0 auto; }
+    header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 1rem; margin-bottom: 1.5rem; }
+    h1 { display: flex; align-items: center; gap: 0.75rem; margin: 0; font-size: 1.6rem; }
+    h1 svg { width: 30px; height: 30px; color: #60a5fa; flex-shrink: 0; }
+    .actions-top { display: flex; gap: 0.6rem; }
+    .btn-link { color: #d1d5db; font-size: 0.875rem; text-decoration: none; border: 1px solid #374151; padding: 0.4rem 0.8rem; border-radius: 6px; background: #1f2937; }
+    .btn-link:hover { background: #374151; color: #fff; }
+    section.panel { background: #1f2937; border: 1px solid #374151; border-radius: 10px; padding: 1.25rem; margin-bottom: 1.5rem; }
+    h2 { margin: 0 0 1rem; font-size: 1.15rem; color: #93c5fd; }
+    .grid-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 1rem; margin-bottom: 1rem; }
+    label.field { display: block; font-size: 0.88rem; color: #d1d5db; margin-bottom: 0.35rem; }
+    input[type="text"], input[type="password"] { width: 100%; box-sizing: border-box; padding: 0.55rem 0.75rem; border-radius: 6px; border: 1px solid #4b5563; background: #111827; color: #f3f4f6; font-size: 0.92rem; }
+    .checks-group { margin-bottom: 1rem; }
+    .checks-title { font-size: 0.88rem; color: #d1d5db; margin-bottom: 0.45rem; font-weight: 600; }
+    .checks { display: flex; flex-wrap: wrap; gap: 0.6rem 1.1rem; }
+    .check-item { display: inline-flex; align-items: center; gap: 0.4rem; font-size: 0.9rem; color: #e5e7eb; cursor: pointer; }
+    .check-item small { color: #9ca3af; font-size: 0.78rem; }
+    button.primary { background: #2563eb; color: #fff; border: 0; border-radius: 6px; padding: 0.6rem 1.1rem; font-weight: 600; cursor: pointer; }
+    button.primary:hover { background: #1d4ed8; }
+    button.secondary { background: #374151; color: #e5e7eb; border: 0; border-radius: 6px; padding: 0.6rem 1rem; cursor: pointer; margin-left: 0.5rem; }
+    button.danger { background: #991b1b; color: #fee2e2; border: 0; border-radius: 6px; padding: 0.38rem 0.7rem; font-size: 0.82rem; cursor: pointer; }
+    button.danger:hover { background: #b91c1c; }
+    button.edit-btn { background: #1e40af; color: #dbeafe; border: 0; border-radius: 6px; padding: 0.38rem 0.7rem; font-size: 0.82rem; cursor: pointer; }
+    .status { margin-top: 0.75rem; font-size: 0.9rem; min-height: 1.2rem; }
+    .status.ok { color: #86efac; }
+    .status.err { color: #fca5a5; }
+    .user-list { display: grid; gap: 0.75rem; }
+    .user-card { background: #111827; border: 1px solid #374151; border-radius: 8px; padding: 0.9rem 1rem; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 0.75rem; }
+    .user-head { display: flex; align-items: center; gap: 0.5rem; font-weight: 600; font-size: 1.02rem; }
+    .badge { font-size: 0.72rem; padding: 0.15rem 0.45rem; border-radius: 999px; background: #374151; color: #d1d5db; }
+    .badge.admin { background: #1e3a8a; color: #93c5fd; }
+    .badge.web { background: #065f46; color: #a7f3d0; }
+    .meta { margin-top: 0.35rem; font-size: 0.84rem; color: #9ca3af; line-height: 1.45; }
+    .user-btns { display: flex; gap: 0.45rem; }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" aria-hidden="true"><g fill="currentColor"><path d="M9 17.25a.75.75 0 0 0 0 1.5h6a.75.75 0 0 0 0-1.5z"/><path fill-rule="evenodd" d="M12 1.25c-.708 0-1.351.203-2.05.542c-.674.328-1.454.812-2.427 1.416L5.456 4.491c-.92.572-1.659 1.03-2.227 1.465c-.589.45-1.041.91-1.368 1.507c-.326.595-.472 1.229-.543 1.978c-.068.725-.068 1.613-.068 2.726v1.613c0 1.904 0 3.407.153 4.582c.156 1.205.486 2.178 1.23 2.947c.747.773 1.697 1.119 2.875 1.282c1.14.159 2.598.159 4.434.159h4.116c1.836 0 3.294 0 4.434-.159c1.177-.163 2.128-.509 2.876-1.282c.743-.769 1.073-1.742 1.23-2.947c.152-1.175.152-2.678.152-4.582v-1.613c0-1.113 0-2-.068-2.726c-.07-.75-.217-1.383-.543-1.978c-.327-.597-.78-1.056-1.368-1.507c-.568-.436-1.306-.893-2.227-1.465l-2.067-1.283c-.973-.604-1.753-1.088-2.428-1.416c-.697-.34-1.34-.542-2.049-.542M8.28 4.504c1.015-.63 1.73-1.072 2.327-1.363c.581-.283.993-.391 1.393-.391s.812.108 1.393.391c.598.29 1.312.733 2.327 1.363l2 1.241c.961.597 1.636 1.016 2.14 1.402c.489.375.77.684.963 1.036c.193.353.306.766.365 1.398c.061.648.062 1.465.062 2.623v1.521c0 1.97-.002 3.376-.14 4.443c-.136 1.048-.393 1.656-.82 2.099c-.425.439-1.003.7-2.004.839c-1.026.142-2.379.144-4.286.144h-4c-1.908 0-3.26-.002-4.286-.144c-1.001-.14-1.579-.4-2.003-.84c-.428-.442-.685-1.05-.82-2.098c-.14-1.067-.141-2.472-.141-4.443v-1.521c0-1.158 0-1.975.062-2.623c.059-.632.172-1.045.365-1.398c.193-.352.474-.661.964-1.036c.503-.386 1.178-.805 2.139-1.402z" clip-rule="evenodd"/></g></svg>
+        Gerenciar Usuários
+      </h1>
+      <div class="actions-top">
+        <a class="btn-link" href="/">Voltar ao painel</a>
+        <a class="btn-link" href="/logout">Sair</a>
+      </div>
+    </header>
+
+    <section class="panel">
+      <h2 id="form-title">Adicionar novo usuário</h2>
+      <form id="user-form">
+        <input type="hidden" id="edit-mode" value="">
+        <div class="grid-form">
+          <div>
+            <label class="field" for="f-name">Nome de usuário</label>
+            <input id="f-name" type="text" placeholder="ex: maria" required>
+          </div>
+          <div>
+            <label class="field" for="f-pass" id="f-pass-label">Senha (Samba + Tinyauth)</label>
+            <input id="f-pass" type="password" placeholder="mínimo 4 caracteres" required>
+          </div>
+        </div>
+
+        <div class="checks-group">
+          <div class="checks-title">Pastas / Grupos no Samba e FileBrowser</div>
+          <div class="checks" id="groups-checks"></div>
+          <div class="checks" style="margin-top: 0.5rem;">
+            <label class="check-item">
+              <input type="checkbox" id="f-personal" checked>
+              <span>Criar pasta pessoal (<code>/mnt/disk/&lt;usuário&gt;</code>)</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="checks-group">
+          <div class="checks-title">Serviços permitidos</div>
+          <div class="checks" id="services-checks"></div>
+        </div>
+
+        <div>
+          <button type="submit" class="primary" id="submit-btn">Criar usuário</button>
+          <button type="button" class="secondary" id="cancel-btn" style="display:none;">Cancelar edição</button>
+        </div>
+        <div class="status" id="status-msg"></div>
+      </form>
+    </section>
+
+    <section class="panel">
+      <h2>Usuários cadastrados</h2>
+      <div class="user-list" id="user-list">Carregando...</div>
+    </section>
+  </main>
+
+  <script>
+    let stateData = { users: [], available_groups: [], available_services: [] };
+
+    function setStatus(msg, ok) {
+      const el = document.getElementById('status-msg');
+      el.textContent = msg;
+      el.className = 'status ' + (ok ? 'ok' : 'err');
+    }
+
+    function renderFormChecks(selectedGroups = ['geral'], selectedServices = ['files']) {
+      const gWrap = document.getElementById('groups-checks');
+      gWrap.replaceChildren();
+      stateData.available_groups.forEach((g) => {
+        const lbl = document.createElement('label');
+        lbl.className = 'check-item';
+        const cb = document.createElement('input');
+        cb.type = 'checkbox';
+        cb.name = 'groups';
+        cb.value = g;
+        cb.checked = selectedGroups.includes(g);
+        const span = document.createElement('span');
+        span.textContent = g;
+        lbl.append(cb, span);
+        gWrap.appendChild(lbl);
+      });
+
+      const sWrap = document.getElementById('services-checks');
+      sWrap.replaceChildren();
+      stateData.available_services.forEach((s) => {
+        const lbl = document.createElement('label');
+        lbl.className = 'check-item';
+        const cb = document.createElement('input');
+        cb.type = 'checkbox';
+        cb.name = 'services';
+        cb.value = s.id;
+        cb.checked = selectedServices.includes(s.id);
+        const span = document.createElement('span');
+        span.textContent = s.label + ' ';
+        const note = document.createElement('small');
+        note.textContent = '(' + s.note + ')';
+        lbl.append(cb, span, note);
+        sWrap.appendChild(lbl);
+      });
+    }
+
+    function resetForm() {
+      document.getElementById('edit-mode').value = '';
+      document.getElementById('form-title').textContent = 'Adicionar novo usuário';
+      const nameInput = document.getElementById('f-name');
+      nameInput.value = '';
+      nameInput.disabled = false;
+      const passInput = document.getElementById('f-pass');
+      passInput.value = '';
+      passInput.required = true;
+      passInput.placeholder = 'mínimo 4 caracteres';
+      document.getElementById('f-pass-label').textContent = 'Senha (Samba + Tinyauth)';
+      document.getElementById('f-personal').checked = true;
+      document.getElementById('submit-btn').textContent = 'Criar usuário';
+      document.getElementById('cancel-btn').style.display = 'none';
+      renderFormChecks(['geral'], ['files']);
+    }
+
+    function startEdit(u) {
+      document.getElementById('edit-mode').value = u.name;
+      document.getElementById('form-title').textContent = 'Editar usuário: ' + u.name;
+      const nameInput = document.getElementById('f-name');
+      nameInput.value = u.name;
+      nameInput.disabled = true;
+      const passInput = document.getElementById('f-pass');
+      passInput.value = '';
+      passInput.required = false;
+      passInput.placeholder = 'deixe em branco para manter';
+      document.getElementById('f-pass-label').textContent = 'Nova senha (opcional)';
+      document.getElementById('f-personal').checked = Boolean(u.personal_folder);
+      document.getElementById('submit-btn').textContent = 'Salvar alterações';
+      document.getElementById('cancel-btn').style.display = 'inline-block';
+      renderFormChecks(u.groups || [], u.services || []);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+
+    function renderUsers() {
+      const wrap = document.getElementById('user-list');
+      wrap.replaceChildren();
+      stateData.users.forEach((u) => {
+        const card = document.createElement('div');
+        card.className = 'user-card';
+
+        const left = document.createElement('div');
+        const head = document.createElement('div');
+        head.className = 'user-head';
+        const nm = document.createElement('span');
+        nm.textContent = u.name;
+        head.appendChild(nm);
+
+        const srcBadge = document.createElement('span');
+        srcBadge.className = 'badge ' + (u.source === 'web' ? 'web' : '');
+        srcBadge.textContent = u.source === 'web' ? 'Painel Web' : 'Git/Ansible';
+        head.appendChild(srcBadge);
+
+        if (u.admin) {
+          const adm = document.createElement('span');
+          adm.className = 'badge admin';
+          adm.textContent = 'Admin';
+          head.appendChild(adm);
+        }
+
+        const meta = document.createElement('div');
+        meta.className = 'meta';
+        const folders = [...(u.groups || [])];
+        if (u.personal_folder) folders.push('/' + u.name);
+        const svcs = u.admin ? ['Todos (+ Usuários)'] : (u.services || []);
+        meta.textContent = 'Pastas/grupos: ' + (folders.length ? folders.join(', ') : 'nenhuma') + ' | Serviços: ' + (svcs.length ? svcs.join(', ') : 'nenhum');
+
+        left.append(head, meta);
+        card.appendChild(left);
+
+        if (u.source === 'web') {
+          const btns = document.createElement('div');
+          btns.className = 'user-btns';
+          const editBtn = document.createElement('button');
+          editBtn.type = 'button';
+          editBtn.className = 'edit-btn';
+          editBtn.textContent = 'Editar';
+          editBtn.addEventListener('click', () => startEdit(u));
+
+          const delBtn = document.createElement('button');
+          delBtn.type = 'button';
+          delBtn.className = 'danger';
+          delBtn.textContent = 'Apagar';
+          delBtn.addEventListener('click', async () => {
+            if (!confirm('Remover o usuário "' + u.name + '" do Linux, Samba, Tinyauth e FileBrowser?\n(A pasta /mnt/disk/' + u.name + ' será preservada no disco.)')) {
+              return;
+            }
+            setStatus('Removendo ' + u.name + '...', true);
+            const resp = await fetch('/usuarios/api/users/' + encodeURIComponent(u.name), { method: 'DELETE' });
+            const res = await resp.json();
+            if (!resp.ok) {
+              setStatus(res.error || 'Erro ao remover usuário', false);
+              return;
+            }
+            if (document.getElementById('edit-mode').value === u.name) resetForm();
+            setStatus(res.message, true);
+            await loadUsers();
+          });
+          btns.append(editBtn, delBtn);
+          card.appendChild(btns);
+        }
+
+        wrap.appendChild(card);
+      });
+    }
+
+    async function loadUsers() {
+      const resp = await fetch('/usuarios/api/users');
+      stateData = await resp.json();
+      if (!document.getElementById('edit-mode').value) {
+        renderFormChecks(['geral'], ['files']);
+      }
+      renderUsers();
+    }
+
+    document.getElementById('cancel-btn').addEventListener('click', resetForm);
+
+    document.getElementById('user-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const editUser = document.getElementById('edit-mode').value;
+      const name = document.getElementById('f-name').value.trim().toLowerCase();
+      const password = document.getElementById('f-pass').value;
+      const groups = Array.from(document.querySelectorAll('input[name="groups"]:checked')).map((el) => el.value);
+      const services = Array.from(document.querySelectorAll('input[name="services"]:checked')).map((el) => el.value);
+      const personal_folder = document.getElementById('f-personal').checked;
+
+      setStatus(editUser ? 'Salvando alterações...' : 'Criando usuário e sincronizando serviços...', true);
+      const url = editUser ? '/usuarios/api/users/' + encodeURIComponent(editUser) : '/usuarios/api/users';
+      const method = editUser ? 'PUT' : 'POST';
+      const resp = await fetch(url, {
+        method,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name, password, groups, services, personal_folder }),
+      });
+      const res = await resp.json();
+      if (!resp.ok) {
+        setStatus(res.error || 'Falha ao salvar usuário', false);
+        return;
+      }
+      setStatus(res.message, true);
+      resetForm();
+      await loadUsers();
+    });
+
+    loadUsers();
+  </script>
+</body>
+</html>

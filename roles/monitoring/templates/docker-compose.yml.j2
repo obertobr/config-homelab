@@ -11,6 +11,8 @@ services:
       APP_URL: "http://{{ homelab_hostname | default('homelab') }}.{{ homelab_domain | default('homelab.local') }}:8090"
       USER_EMAIL: "{{ homelab_beszel_email | default('obertobr@' + (homelab_domain | default('homelab.local'))) }}"
       USER_PASSWORD: "{{ samba_passwords[homelab_beszel_user | default('obertobr')] }}"
+      TRUSTED_AUTH_HEADER: "X-Beszel-Email"
+      TRUSTED_PROXY_IPS: "127.0.0.1/32,::1/128,172.16.0.0/12"
     restart: unless-stopped
 {% if homelab_beszel_agent_enabled | default(false) %}
 

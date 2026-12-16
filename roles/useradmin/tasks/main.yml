@@ -1,0 +1,141 @@
+---
+- name: Garantir diretório do serviço de administração de usuários
+  ansible.builtin.file:
+    path: "{{ homelab_docker_dir | default('/opt/homelab') }}/useradmin"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Garantir segredo da sessão local de arquivos
+  ansible.builtin.shell: |
+    set -euo pipefail
+    if [ ! -s /etc/homelab/local_auth.secret ]; then
+      umask 077
+      python3 -c 'import secrets; print(secrets.token_hex(32))' > /etc/homelab/local_auth.secret
+      echo CHANGED
+    fi
+  args:
+    executable: /bin/bash
+  register: homelab_local_secret_gen
+  changed_when: "'CHANGED' in homelab_local_secret_gen.stdout"
+
+- name: Sincronizar definição dos usuários declarados no Ansible
+  ansible.builtin.shell: |
+    python3 - <<'PY'
+    import json, os, bcrypt
+
+    out_path = "/etc/homelab/managed_users.json"
+    input_data = json.loads(os.environ["MANAGED_INPUT"])
+    passwords = json.loads(os.environ["MANAGED_PASSWORDS"])
+
+    existing = {}
+    if os.path.exists(out_path):
+        with open(out_path, "r", encoding="utf-8") as f:
+            old = json.load(f)
+            for u in old.get("users", []):
+                existing[u["name"]] = u.get("bcrypt_hash", "")
+
+    for u in input_data["users"]:
+        name = u["name"]
+        pw = passwords.get(name, "")
+        old_hash = existing.get(name, "")
+        valid = False
+        if old_hash and pw:
+            try:
+                valid = bcrypt.checkpw(pw.encode("utf-8"), old_hash.encode("utf-8"))
+            except ValueError:
+                valid = False
+        if valid:
+            u["bcrypt_hash"] = old_hash
+        elif pw:
+            u["bcrypt_hash"] = bcrypt.hashpw(pw.encode("utf-8"), bcrypt.gensalt(rounds=10)).decode("utf-8")
+        else:
+            u["bcrypt_hash"] = ""
+
+    new_content = json.dumps(input_data, indent=2, sort_keys=True) + "\n"
+    cur_content = None
+    if os.path.exists(out_path):
+        with open(out_path, "r", encoding="utf-8") as f:
+            cur_content = f.read()
+
+    if cur_content != new_content:
+        tmp = out_path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(new_content)
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, out_path)
+        print("CHANGED")
+    PY
+  args:
+    executable: /bin/bash
+  environment:
+    MANAGED_INPUT: >-
+      {{
+        {
+          'admin_user': homelab_auth_user | default('obertobr'),
+          'beszel_email': homelab_beszel_email | default('obertobr@' + (homelab_domain | default('homelab.local'))),
+          'groups': homelab_groups | default(['geral', 'canal', 'midia']),
+          'services': (homelab_nginx_services | map(attribute='subdomain') | list) + ['logs'],
+          'users': homelab_users
+        } | to_json
+      }}
+    MANAGED_PASSWORDS: "{{ samba_passwords | to_json }}"
+  register: homelab_managed_users_sync
+  changed_when: "'CHANGED' in homelab_managed_users_sync.stdout"
+  no_log: true
+
+- name: Instalar script sincronizador de usuários e permissões
+  ansible.builtin.template:
+    src: homelab-sync-users.py.j2
+    dest: /usr/local/sbin/homelab-sync-users
+    owner: root
+    group: root
+    mode: "0750"
+
+- name: Instalar páginas HTML do serviço de administração
+  ansible.builtin.template:
+    src: "{{ item.src }}"
+    dest: "{{ homelab_docker_dir | default('/opt/homelab') }}/useradmin/{{ item.dest }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - src: local_login.html.j2
+      dest: local_login.html
+    - src: users.html.j2
+      dest: users.html
+
+- name: Instalar servidor de administração e autenticação
+  ansible.builtin.template:
+    src: server.py.j2
+    dest: "{{ homelab_docker_dir | default('/opt/homelab') }}/useradmin/server.py"
+    owner: root
+    group: root
+    mode: "0750"
+  notify: Reiniciar homelab-admin
+
+- name: Instalar unit systemd do homelab-admin
+  ansible.builtin.template:
+    src: homelab-admin.service.j2
+    dest: /etc/systemd/system/homelab-admin.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reiniciar homelab-admin
+
+- name: Garantir que o serviço homelab-admin esteja ativo
+  ansible.builtin.systemd_service:
+    name: homelab-admin
+    daemon_reload: true
+    state: started
+    enabled: true
+
+- name: Aplicar reinício imediato do homelab-admin caso haja mudanças
+  ansible.builtin.meta: flush_handlers
+
+- name: Sincronizar usuários do Tinyauth, Samba e FileBrowser
+  ansible.builtin.command:
+    cmd: /usr/local/sbin/homelab-sync-users
+  register: homelab_users_sync_result
+  changed_when: "'CHANGED' in homelab_users_sync_result.stdout"

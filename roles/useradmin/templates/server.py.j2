@@ -1,0 +1,482 @@
+#!/usr/bin/env python3
+import base64
+import hashlib
+import hmac
+import html
+import http.client
+import json
+import os
+import re
+import subprocess
+import time
+import urllib.parse
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import bcrypt
+
+MANAGED_PATH = "/etc/homelab/managed_users.json"
+EXTRA_PATH = "/etc/homelab/extra_users.json"
+TINYAUTH_USERS_PATH = "{{ homelab_docker_dir | default('/opt/homelab') }}/auth/data/users.txt"
+SECRET_PATH = "/etc/homelab/local_auth.secret"
+SYNC_BIN = "/usr/local/sbin/homelab-sync-users"
+BASE_DIR = "{{ homelab_docker_dir | default('/opt/homelab') }}/useradmin"
+LOCAL_COOKIE_NAME = "homelab_local_session"
+LOCAL_COOKIE_TTL = 7 * 24 * 3600
+USERNAME_RE = re.compile(r"^[a-z][a-z0-9_-]{1,30}$")
+RESERVED_USERS = {
+    "root", "daemon", "bin", "sys", "sync", "games", "man", "lp", "mail",
+    "news", "uucp", "proxy", "www-data", "backup", "list", "irc", "nobody",
+    "media", "admin", "administrator", "tinyauth", "filebrowser", "all",
+}
+
+
+def load_json(path, default):
+    if not os.path.exists(path):
+        return default
+    with open(path, "r", encoding="utf-8") as f:
+        return json.load(f)
+
+
+def load_secret():
+    with open(SECRET_PATH, "r", encoding="utf-8") as f:
+        return f.read().strip().encode("utf-8")
+
+
+def get_merged_users():
+    managed = load_json(MANAGED_PATH, {"admin_user": "obertobr", "beszel_email": "obertobr@homelab.local", "groups": [], "services": [], "users": []})
+    extra = load_json(EXTRA_PATH, {"users": {}}).get("users", {})
+    admin_user = managed.get("admin_user", "obertobr")
+    all_services = managed.get("services", [])
+    users_map = {}
+
+    for u in managed.get("users", []):
+        name = u["name"]
+        is_admin = bool(u.get("admin", False)) or name == admin_user
+        svcs = list(all_services) if is_admin else list(u.get("services", []))
+        users_map[name] = {
+            "name": name,
+            "source": "git",
+            "admin": is_admin,
+            "groups": list(u.get("groups", [])),
+            "personal_folder": True,
+            "services": svcs,
+        }
+
+    for name, info in extra.items():
+        if name in users_map:
+            continue
+        users_map[name] = {
+            "name": name,
+            "source": "web",
+            "admin": False,
+            "groups": list(info.get("groups", [])),
+            "personal_folder": bool(info.get("personal_folder", True)),
+            "services": list(info.get("services", [])),
+        }
+
+    return managed, extra, users_map
+
+
+def is_service_allowed(user_info, service):
+    if not user_info:
+        return False
+    if service == "portal":
+        return True
+    if service == "usuarios":
+        return bool(user_info.get("admin"))
+    if user_info.get("admin"):
+        return True
+    return service in user_info.get("services", [])
+
+
+def user_groups_header(user_info):
+    groups = list(user_info.get("groups", []))
+    if user_info.get("admin") and "admin" not in groups:
+        groups.append("admin")
+    return ",".join(groups)
+
+
+def verify_tinyauth_password(username, password):
+    if not os.path.exists(TINYAUTH_USERS_PATH):
+        return False
+    with open(TINYAUTH_USERS_PATH, "r", encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if not line or ":" not in line:
+                continue
+            u, h = line.split(":", 1)
+            if u == username:
+                try:
+                    return bcrypt.checkpw(password.encode("utf-8"), h.encode("utf-8"))
+                except ValueError:
+                    return False
+    return False
+
+
+def make_local_cookie(username):
+    exp = int(time.time()) + LOCAL_COOKIE_TTL
+    payload = f"{username}:{exp}".encode("utf-8")
+    sig = hmac.new(load_secret(), payload, hashlib.sha256).hexdigest()
+    token = base64.urlsafe_b64encode(f"{username}:{exp}:{sig}".encode("utf-8")).decode("ascii")
+    return f"{LOCAL_COOKIE_NAME}={token}; Path=/; Max-Age={LOCAL_COOKIE_TTL}; HttpOnly; SameSite=Lax"
+
+
+def parse_local_cookie(cookie_header):
+    if not cookie_header:
+        return None
+    for part in cookie_header.split(";"):
+        part = part.strip()
+        if not part.startswith(LOCAL_COOKIE_NAME + "="):
+            continue
+        raw_val = part.split("=", 1)[1]
+        try:
+            decoded = base64.urlsafe_b64decode(raw_val.encode("ascii")).decode("utf-8")
+            username, exp_str, sig = decoded.split(":", 2)
+            if int(exp_str) < int(time.time()):
+                return None
+            expected = hmac.new(load_secret(), f"{username}:{exp_str}".encode("utf-8"), hashlib.sha256).hexdigest()
+            if hmac.compare_digest(sig, expected):
+                return username
+        except Exception:
+            return None
+    return None
+
+
+def safe_redirect_target(raw_target):
+    if not raw_target or not raw_target.startswith("/") or raw_target.startswith("//"):
+        return "/"
+    return raw_target
+
+
+def save_extra_and_sync(extra_users):
+    tmp = EXTRA_PATH + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump({"users": extra_users}, f, indent=2, ensure_ascii=False)
+        f.write("\n")
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, EXTRA_PATH)
+    subprocess.run([SYNC_BIN], check=True, text=True, capture_output=True)
+
+
+def ensure_linux_and_samba_password(username, password, is_new):
+    if subprocess.run(["id", username], capture_output=True).returncode != 0:
+        subprocess.run(["useradd", "-M", "-s", "/usr/sbin/nologin", username], check=True)
+    has_smb = subprocess.run(["pdbedit", "-L", "-u", username], capture_output=True).returncode == 0
+    cmd = ["smbpasswd", "-s", username] if has_smb and not is_new else ["smbpasswd", "-a", "-s", username]
+    subprocess.run(cmd, input=f"{password}\n{password}\n", text=True, capture_output=True, check=True)
+
+
+class AdminHandler(BaseHTTPRequestHandler):
+    def log_message(self, fmt, *args):
+        return
+
+    def send_json(self, code, payload, extra_headers=None):
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        if extra_headers:
+            for k, v in extra_headers.items():
+                self.send_header(k, v)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def send_file_html(self, code, path, replacements=None):
+        with open(path, "r", encoding="utf-8") as f:
+            content = f.read()
+        if replacements:
+            for k, v in replacements.items():
+                content = content.replace(k, v)
+        body = content.encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def read_json_body(self):
+        length = int(self.headers.get("Content-Length", "0"))
+        if length <= 0 or length > 65536:
+            raise ValueError("Corpo da requisição inválido")
+        return json.loads(self.rfile.read(length).decode("utf-8"))
+
+    def require_admin(self):
+        managed, _, users_map = get_merged_users()
+        user = self.headers.get("X-Tinyauth-User", "").strip()
+        if not user or user != managed.get("admin_user", "obertobr") or user not in users_map:
+            self.send_json(403, {"error": "Acesso restrito ao administrador"})
+            return None
+        return user
+
+    def handle_tinyauth_internal(self):
+        conn = http.client.HTTPConnection("127.0.0.1", 3000, timeout=5)
+        fwd_headers = {}
+        for h in ("Cookie", "Authorization", "X-Forwarded-Proto", "X-Forwarded-Host", "X-Forwarded-Uri", "X-Forwarded-For"):
+            val = self.headers.get(h)
+            if val:
+                fwd_headers[h] = val
+        try:
+            conn.request("GET", "/api/auth/nginx", headers=fwd_headers)
+            resp = conn.getresponse()
+            body = resp.read()
+            status = resp.status
+            resp_headers = dict(resp.getheaders())
+        finally:
+            conn.close()
+
+        if status != 200:
+            self.send_response(status)
+            loc = resp_headers.get("X-Tinyauth-Location") or resp_headers.get("x-tinyauth-location")
+            if loc:
+                self.send_header("X-Tinyauth-Location", loc)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            if body:
+                self.wfile.write(body)
+            return
+
+        user = (resp_headers.get("Remote-User") or resp_headers.get("remote-user") or "").strip()
+        service = self.headers.get("X-Homelab-Service", "portal").strip()
+        managed, _, users_map = get_merged_users()
+        user_info = users_map.get(user)
+        if not is_service_allowed(user_info, service):
+            self.send_response(403)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+
+        self.send_response(200)
+        self.send_header("Remote-User", user)
+        self.send_header("X-Homelab-Groups", user_groups_header(user_info))
+        if is_service_allowed(user_info, "painel"):
+            self.send_header("X-Homelab-Beszel-Email", managed.get("beszel_email", "obertobr@homelab.local"))
+        else:
+            self.send_header("X-Homelab-Beszel-Email", "")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def handle_local_internal(self):
+        user = parse_local_cookie(self.headers.get("Cookie", ""))
+        if not user:
+            auth = self.headers.get("Authorization", "")
+            if auth.lower().startswith("basic "):
+                try:
+                    raw = base64.b64decode(auth.split(" ", 1)[1]).decode("utf-8")
+                    u, p = raw.split(":", 1)
+                    if verify_tinyauth_password(u, p):
+                        user = u
+                except Exception:
+                    user = None
+        if not user:
+            self.send_response(401)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+
+        _, _, users_map = get_merged_users()
+        user_info = users_map.get(user)
+        if not is_service_allowed(user_info, "files"):
+            self.send_response(403)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+
+        self.send_response(200)
+        self.send_header("Remote-User", user)
+        self.send_header("X-Homelab-Groups", user_groups_header(user_info))
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def do_GET(self):
+        parsed = urllib.parse.urlparse(self.path)
+        path = parsed.path
+
+        if path == "/internal/auth/tinyauth":
+            self.handle_tinyauth_internal()
+            return
+        if path == "/internal/auth/local":
+            self.handle_local_internal()
+            return
+        if path == "/_local_auth/login":
+            qs = urllib.parse.parse_qs(parsed.query)
+            redir = safe_redirect_target((qs.get("redirect_uri") or ["/"])[0])
+            self.send_file_html(200, os.path.join(BASE_DIR, "local_login.html"), {
+                "__REDIRECT_URI__": html.escape(redir, quote=True),
+                "__ERROR__": "",
+            })
+            return
+        if path == "/_local_auth/logout":
+            self.send_response(302)
+            self.send_header("Set-Cookie", f"{LOCAL_COOKIE_NAME}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax")
+            self.send_header("Location", "/_local_auth/login")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        if path == "/portal/me":
+            user = self.headers.get("X-Tinyauth-User", "").strip()
+            _, _, users_map = get_merged_users()
+            user_info = users_map.get(user)
+            if not user_info:
+                self.send_json(401, {"error": "Não autenticado"})
+                return
+            self.send_json(200, {
+                "user": user,
+                "is_admin": bool(user_info.get("admin")),
+                "allowed_services": user_info.get("services", []),
+            })
+            return
+        if path in ("/usuarios", "/usuarios/"):
+            if not self.require_admin():
+                return
+            self.send_file_html(200, os.path.join(BASE_DIR, "users.html"))
+            return
+        if path == "/usuarios/api/users":
+            if not self.require_admin():
+                return
+            managed, _, users_map = get_merged_users()
+            service_defs = [
+                {"id": "files", "label": "FileBrowser", "note": "Entra na própria conta do usuário"},
+                {"id": "logs", "label": "GoAccess (Logs)", "note": "1 login pelo Tinyauth"},
+                {"id": "painel", "label": "Beszel (Monitoramento)", "note": "Auto-login como obertobr"},
+                {"id": "jellyfin", "label": "Jellyfin", "note": "Libera acesso no portal (mantém 2º login)"},
+                {"id": "home", "label": "Home Assistant", "note": "Exibe atalho no portal"},
+                {"id": "docker", "label": "Portainer (Docker)", "note": "Libera acesso no portal (mantém 2º login)"},
+                {"id": "cockpit", "label": "Cockpit", "note": "Libera acesso no portal (mantém 2º login)"},
+            ]
+            self.send_json(200, {
+                "users": list(users_map.values()),
+                "available_groups": managed.get("groups", ["geral", "canal", "midia"]),
+                "available_services": service_defs,
+            })
+            return
+
+        self.send_json(404, {"error": "Não encontrado"})
+
+    def do_POST(self):
+        parsed = urllib.parse.urlparse(self.path)
+        path = parsed.path
+
+        if path == "/_local_auth/login":
+            length = int(self.headers.get("Content-Length", "0"))
+            raw = self.rfile.read(min(length, 8192)).decode("utf-8", errors="replace")
+            form = urllib.parse.parse_qs(raw)
+            username = (form.get("username") or [""])[0].strip()
+            password = (form.get("password") or [""])[0]
+            redir = safe_redirect_target((form.get("redirect_uri") or ["/"])[0])
+            _, _, users_map = get_merged_users()
+            user_info = users_map.get(username)
+            if not verify_tinyauth_password(username, password):
+                self.send_file_html(401, os.path.join(BASE_DIR, "local_login.html"), {
+                    "__REDIRECT_URI__": html.escape(redir, quote=True),
+                    "__ERROR__": '<p class="error">Usuário ou senha inválidos.</p>',
+                })
+                return
+            if not is_service_allowed(user_info, "files"):
+                self.send_file_html(403, os.path.join(BASE_DIR, "local_login.html"), {
+                    "__REDIRECT_URI__": html.escape(redir, quote=True),
+                    "__ERROR__": '<p class="error">Este usuário não tem permissão para o FileBrowser.</p>',
+                })
+                return
+            self.send_response(302)
+            self.send_header("Set-Cookie", make_local_cookie(username))
+            self.send_header("Location", redir)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+
+        if path == "/usuarios/api/users":
+            if not self.require_admin():
+                return
+            try:
+                data = self.read_json_body()
+                username = (data.get("name") or "").strip().lower()
+                password = data.get("password") or ""
+                if not USERNAME_RE.match(username) or username in RESERVED_USERS:
+                    self.send_json(400, {"error": "Nome de usuário inválido (use 2-31 letras minúsculas, números, _ ou -)"})
+                    return
+                if len(password) < 4:
+                    self.send_json(400, {"error": "A senha deve ter pelo menos 4 caracteres"})
+                    return
+                managed, extra, users_map = get_merged_users()
+                if username in users_map or subprocess.run(["id", username], capture_output=True).returncode == 0:
+                    self.send_json(409, {"error": "Já existe um usuário com esse nome no sistema"})
+                    return
+                valid_groups = set(managed.get("groups", []))
+                valid_services = set(managed.get("services", []))
+                groups = [g for g in data.get("groups", []) if g in valid_groups]
+                services = [s for s in data.get("services", []) if s in valid_services]
+                personal_folder = bool(data.get("personal_folder", True))
+                b_hash = bcrypt.hashpw(password.encode("utf-8"), bcrypt.gensalt(rounds=10)).decode("utf-8")
+
+                ensure_linux_and_samba_password(username, password, is_new=True)
+                extra[username] = {
+                    "groups": groups,
+                    "personal_folder": personal_folder,
+                    "services": services,
+                    "bcrypt_hash": b_hash,
+                }
+                save_extra_and_sync(extra)
+                self.send_json(201, {"message": "Usuário criado com sucesso", "name": username})
+            except Exception as e:
+                self.send_json(500, {"error": str(e)})
+            return
+
+        self.send_json(404, {"error": "Não encontrado"})
+
+    def do_PUT(self):
+        parsed = urllib.parse.urlparse(self.path)
+        prefix = "/usuarios/api/users/"
+        if not parsed.path.startswith(prefix):
+            self.send_json(404, {"error": "Não encontrado"})
+            return
+        if not self.require_admin():
+            return
+        username = urllib.parse.unquote(parsed.path[len(prefix):]).strip()
+        try:
+            managed, extra, _ = get_merged_users()
+            if username not in extra:
+                self.send_json(404, {"error": "Usuário não encontrado ou gerenciado pelo Git/Ansible"})
+                return
+            data = self.read_json_body()
+            valid_groups = set(managed.get("groups", []))
+            valid_services = set(managed.get("services", []))
+            extra[username]["groups"] = [g for g in data.get("groups", []) if g in valid_groups]
+            extra[username]["services"] = [s for s in data.get("services", []) if s in valid_services]
+            extra[username]["personal_folder"] = bool(data.get("personal_folder", True))
+
+            password = data.get("password") or ""
+            if password:
+                if len(password) < 4:
+                    self.send_json(400, {"error": "A nova senha deve ter pelo menos 4 caracteres"})
+                    return
+                extra[username]["bcrypt_hash"] = bcrypt.hashpw(password.encode("utf-8"), bcrypt.gensalt(rounds=10)).decode("utf-8")
+                ensure_linux_and_samba_password(username, password, is_new=False)
+
+            save_extra_and_sync(extra)
+            self.send_json(200, {"message": "Usuário atualizado com sucesso"})
+        except Exception as e:
+            self.send_json(500, {"error": str(e)})
+
+    def do_DELETE(self):
+        parsed = urllib.parse.urlparse(self.path)
+        prefix = "/usuarios/api/users/"
+        if not parsed.path.startswith(prefix):
+            self.send_json(404, {"error": "Não encontrado"})
+            return
+        if not self.require_admin():
+            return
+        username = urllib.parse.unquote(parsed.path[len(prefix):]).strip()
+        try:
+            _, extra, _ = get_merged_users()
+            if username not in extra:
+                self.send_json(404, {"error": "Usuário não encontrado ou gerenciado pelo Git/Ansible"})
+                return
+            del extra[username]
+            save_extra_and_sync(extra)
+            self.send_json(200, {"message": "Usuário removido (pasta preservada no disco)"})
+        except Exception as e:
+            self.send_json(500, {"error": str(e)})
+
+
+if __name__ == "__main__":
+    ThreadingHTTPServer(("127.0.0.1", 8095), AdminHandler).serve_forever()

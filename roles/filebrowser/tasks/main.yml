@@ -1,16 +1,4 @@
 ---
-- name: Obter UID, GID e grupos do usuário do FileBrowser
-  ansible.builtin.shell: |
-    set -euo pipefail
-    u="{{ homelab_filebrowser_admin_user | default('obertobr') }}"
-    printf '%s\n' "$(id -u "$u")"
-    printf '%s\n' "$(id -g "$u")"
-    id -G "$u" | tr ' ' '\n' | grep -v "^$(id -g "$u")$" | sort -u || true
-  args:
-    executable: /bin/bash
-  register: homelab_filebrowser_identity
-  changed_when: false
-
 - name: Garantir diretório base do FileBrowser
   ansible.builtin.file:
     path: "{{ homelab_docker_dir | default('/opt/homelab') }}/filebrowser"
@@ -105,3 +93,6 @@
   community.docker.docker_compose_v2:
     project_src: "{{ homelab_docker_dir | default('/opt/homelab') }}/filebrowser"
     state: present
+
+- name: Aplicar reinício imediato do FileBrowser caso haja mudanças
+  ansible.builtin.meta: flush_handlers

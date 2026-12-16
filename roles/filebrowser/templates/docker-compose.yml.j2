@@ -2,13 +2,7 @@ services:
   filebrowser:
     image: gtstef/filebrowser:stable
     container_name: filebrowser
-    user: "{{ homelab_filebrowser_identity.stdout_lines[0] }}:{{ homelab_filebrowser_identity.stdout_lines[1] }}"
-{% if (homelab_filebrowser_identity.stdout_lines | length) > 2 %}
-    group_add:
-{% for gid in homelab_filebrowser_identity.stdout_lines[2:] %}
-      - "{{ gid }}"
-{% endfor %}
-{% endif %}
+    user: "0:0"
     ports:
       - "127.0.0.1:8085:80"
     volumes:

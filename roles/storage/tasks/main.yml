@@ -73,6 +73,33 @@
     mode: "0700"
   loop: "{{ homelab_users }}"
 
+- name: Garantir ACL padrão de dono nas pastas pessoais para compatibilidade web e Samba
+  ansible.posix.acl:
+    path: "/mnt/disk/{{ item.name }}"
+    entity: "{{ item.name }}"
+    etype: user
+    permissions: rwX
+    default: true
+    state: present
+  loop: "{{ homelab_users }}"
+
+- name: Garantir diretório de estado persistente do homelab
+  ansible.builtin.file:
+    path: /etc/homelab
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: Inicializar registro local de usuários adicionais caso não exista
+  ansible.builtin.copy:
+    content: "{\"users\": {}}\n"
+    dest: /etc/homelab/extra_users.json
+    owner: root
+    group: root
+    mode: "0600"
+    force: false
+
 - name: Garantir acesso de leitura do grupo midia na pasta
   ansible.posix.acl:
     path: /mnt/disk/midia

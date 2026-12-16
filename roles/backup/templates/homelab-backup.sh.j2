@@ -13,7 +13,7 @@ chmod 0700 "$BACKUP_DIR"
 trap 'rm -f "$TMP_ARCHIVE"' EXIT
 
 SOURCES=()
-for path in "$DOCKER_DIR" /etc/samba/smb.conf /etc/minidlna.conf; do
+for path in "$DOCKER_DIR" /etc/homelab /etc/samba/smb.conf /etc/samba/homelab-extra.conf /etc/minidlna.conf; do
   if [[ -e "$path" ]]; then
     SOURCES+=("$path")
   fi

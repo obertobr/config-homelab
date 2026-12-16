@@ -17,6 +17,7 @@
     - portainer
     - filebrowser
     - auth
+    - useradmin
     - mdns
     - nginx
     - cloudflare_tunnel

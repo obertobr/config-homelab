@@ -28,8 +28,9 @@
 
 [midia]
     path = /mnt/disk/midia
-    valid users = @geral
+    valid users = @geral, @midia
     read only = no
+    write list = @geral
     browseable = yes
 
 
@@ -48,3 +49,4 @@
     browseable = yes
 
 {% endfor %}
+include = /etc/samba/homelab-extra.conf

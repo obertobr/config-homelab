@@ -1,0 +1,14 @@
+[Unit]
+Description=Homelab User Admin and Auth Proxy
+After=network.target docker.service
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 {{ homelab_docker_dir | default('/opt/homelab') }}/useradmin/server.py
+Restart=always
+RestartSec=3
+User=root
+Group=root
+
+[Install]
+WantedBy=multi-user.target

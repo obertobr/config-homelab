@@ -30,6 +30,15 @@
   when: item.rc == 0
   no_log: true
 
+- name: Garantir arquivo de compartilhamentos adicionais do Samba
+  ansible.builtin.copy:
+    content: ""
+    dest: /etc/samba/homelab-extra.conf
+    owner: root
+    group: root
+    mode: "0644"
+    force: false
+
 - name: Configurar Samba
   ansible.builtin.template:
     src: smb.conf.j2

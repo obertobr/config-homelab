@@ -12,6 +12,7 @@ server:
   sources:
     - path: "/srv"
       config:
+        denyByDefault: true
         defaultEnabled: true
         defaultPermissions:
           view: true
@@ -19,6 +20,9 @@ server:
           modify: true
           delete: true
           create: true
+        rules:
+          - ignoreHidden: true
+          - folderName: "lost+found"
 userDefaults:
   ui:
     darkMode: true
@@ -36,6 +40,4 @@ auth:
       header: "X-Forwarded-User"
       groupsClaim: "X-Forwarded-Groups"
       adminGroup: "admin"
-{% if homelab_public_domain | default('') | length > 0 %}
-      logoutRedirectUrl: "https://{{ homelab_public_root | default('hl') }}.{{ homelab_public_domain }}/logout"
-{% endif %}
+      logoutRedirectUrl: "/homelab-logout"
