@@ -108,11 +108,13 @@ homelab_users:
     groups:
       - geral
       - canal
+      - midia
     admin: true
 
   - name: pai
     groups:
       - geral
+      - midia
     services:
       - files
       - jellyfin
@@ -122,6 +124,7 @@ homelab_users:
     groups:
       - geral
       - canal
+      - midia
     services:
       - files
       - jellyfin

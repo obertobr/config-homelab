@@ -61,7 +61,7 @@
 
     - name: midia
       owner: root
-      group: geral
+      group: midia
       mode: "2770"
 
 - name: Garantir diretórios pessoais dos usuários
@@ -100,28 +100,34 @@
     mode: "0600"
     force: false
 
-- name: Garantir acesso de leitura do grupo midia na pasta
+- name: Garantir acesso somente leitura para o usuário de serviço media na pasta midia
+  ansible.posix.acl:
+    path: /mnt/disk/midia
+    entity: "{{ homelab_service_users[0].name | default('media') }}"
+    etype: user
+    permissions: r-x
+    default: "{{ item }}"
+    state: present
+  loop:
+    - false
+    - true
+
+- name: Garantir ACLs de leitura e escrita para o grupo midia na pasta midia
   ansible.posix.acl:
     path: /mnt/disk/midia
     entity: midia
     etype: group
-    permissions: r-x
+    permissions: rwx
+    default: "{{ item }}"
     state: present
+  loop:
+    - false
+    - true
 
-- name: Garantir ACL padrão de leitura para o grupo midia
-  ansible.posix.acl:
-    path: /mnt/disk/midia
-    entity: midia
-    etype: group
-    permissions: r-x
-    default: true
-    state: present
-
-- name: Garantir ACL padrão de leitura e escrita para o grupo geral
+- name: Remover ACL padrão antiga do grupo geral na pasta midia
   ansible.posix.acl:
     path: /mnt/disk/midia
     entity: geral
     etype: group
-    permissions: rwx
     default: true
-    state: present
+    state: absent

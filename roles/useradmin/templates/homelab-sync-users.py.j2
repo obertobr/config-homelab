@@ -210,7 +210,7 @@ def sync_filebrowser(managed, extra_users, deleted_users):
 
     desired_rules = {
         "/geral/": {"groups": ["geral"], "users": []},
-        "/midia/": {"groups": ["geral", "midia"], "users": []},
+        "/midia/": {"groups": ["midia"], "users": []},
         "/canal/": {"groups": ["canal"], "users": []},
     }
     for name, _, personal in all_active:
