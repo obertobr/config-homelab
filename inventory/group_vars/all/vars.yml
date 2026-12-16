@@ -66,14 +66,15 @@ tailscale_advertise_routes: []
 tailscale_accept_dns: false
 tailscale_ssh: false
 
-homelab_beszel_notify_emails: []
-homelab_beszel_smtp_enabled: false
+homelab_beszel_notify_emails:
+  - real.azzi@gmail.com
+homelab_beszel_smtp_enabled: true
 homelab_beszel_smtp_host: smtp.gmail.com
 homelab_beszel_smtp_port: 587
 homelab_beszel_smtp_tls: false
-homelab_beszel_smtp_username: ""
+homelab_beszel_smtp_username: real.azzi@gmail.com
 homelab_beszel_smtp_sender_name: "Homelab Beszel"
-homelab_beszel_smtp_sender_address: ""
+homelab_beszel_smtp_sender_address: real.azzi@gmail.com
 
 homelab_nginx_services:
   - name: Jellyfin
