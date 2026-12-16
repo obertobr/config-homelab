@@ -94,6 +94,10 @@ def sync_extra_linux_and_folders(managed, extra_users, provisioned):
         if run(["id", old_user], check=False).returncode == 0:
             run(["userdel", old_user], check=False)
             changed = True
+        folder = os.path.join(STORAGE_ROOT, old_user)
+        if os.path.isdir(folder) and not os.path.islink(folder) and len(os.listdir(folder)) == 0:
+            os.rmdir(folder)
+            changed = True
 
     for name, info in sorted(extra_users.items()):
         if name in managed_names:

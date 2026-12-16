@@ -11,8 +11,8 @@
     header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 1rem; margin-bottom: 1.5rem; }
     h1 { display: flex; align-items: center; gap: 0.75rem; margin: 0; font-size: 1.6rem; }
     h1 svg { width: 30px; height: 30px; color: #60a5fa; flex-shrink: 0; }
-    .actions-top { display: flex; gap: 0.6rem; }
-    .btn-link { color: #d1d5db; font-size: 0.875rem; text-decoration: none; border: 1px solid #374151; padding: 0.4rem 0.8rem; border-radius: 6px; background: #1f2937; }
+    .actions-top { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem; }
+    .btn-link { color: #d1d5db; font-size: 0.875rem; text-decoration: none; border: 1px solid #374151; padding: 0.45rem 0.85rem; border-radius: 6px; background: #1f2937; }
     .btn-link:hover { background: #374151; color: #fff; }
     section.panel { background: #1f2937; border: 1px solid #374151; border-radius: 10px; padding: 1.25rem; margin-bottom: 1.5rem; }
     h2 { margin: 0 0 1rem; font-size: 1.15rem; color: #93c5fd; }
@@ -20,17 +20,17 @@
     label.field { display: block; font-size: 0.88rem; color: #d1d5db; margin-bottom: 0.35rem; }
     input[type="text"], input[type="password"] { width: 100%; box-sizing: border-box; padding: 0.55rem 0.75rem; border-radius: 6px; border: 1px solid #4b5563; background: #111827; color: #f3f4f6; font-size: 0.92rem; }
     .checks-group { margin-bottom: 1rem; }
-    .checks-title { font-size: 0.88rem; color: #d1d5db; margin-bottom: 0.45rem; font-weight: 600; }
-    .checks { display: flex; flex-wrap: wrap; gap: 0.6rem 1.1rem; }
-    .check-item { display: inline-flex; align-items: center; gap: 0.4rem; font-size: 0.9rem; color: #e5e7eb; cursor: pointer; }
-    .check-item small { color: #9ca3af; font-size: 0.78rem; }
-    button.primary { background: #2563eb; color: #fff; border: 0; border-radius: 6px; padding: 0.6rem 1.1rem; font-weight: 600; cursor: pointer; }
+    .checks-title { font-size: 0.88rem; color: #d1d5db; margin-bottom: 0.5rem; font-weight: 600; }
+    .checks-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 0.55rem 1rem; }
+    .check-item { display: inline-flex; align-items: center; gap: 0.45rem; font-size: 0.9rem; color: #e5e7eb; cursor: pointer; }
+    button.primary { background: #2563eb; color: #fff; border: 0; border-radius: 6px; padding: 0.5rem 1rem; font-weight: 600; font-size: 0.9rem; cursor: pointer; }
     button.primary:hover { background: #1d4ed8; }
-    button.secondary { background: #374151; color: #e5e7eb; border: 0; border-radius: 6px; padding: 0.6rem 1rem; cursor: pointer; margin-left: 0.5rem; }
+    button.secondary { background: #374151; color: #e5e7eb; border: 0; border-radius: 6px; padding: 0.5rem 1rem; font-size: 0.9rem; cursor: pointer; margin-left: 0.5rem; }
     button.danger { background: #991b1b; color: #fee2e2; border: 0; border-radius: 6px; padding: 0.38rem 0.7rem; font-size: 0.82rem; cursor: pointer; }
     button.danger:hover { background: #b91c1c; }
     button.edit-btn { background: #1e40af; color: #dbeafe; border: 0; border-radius: 6px; padding: 0.38rem 0.7rem; font-size: 0.82rem; cursor: pointer; }
-    .status { margin-top: 0.75rem; font-size: 0.9rem; min-height: 1.2rem; }
+    .status { margin-bottom: 1rem; font-size: 0.9rem; min-height: 1.2rem; }
+    .status:empty { display: none; }
     .status.ok { color: #86efac; }
     .status.err { color: #fca5a5; }
     .user-list { display: grid; gap: 0.75rem; }
@@ -39,6 +39,7 @@
     .badge { font-size: 0.72rem; padding: 0.15rem 0.45rem; border-radius: 999px; background: #374151; color: #d1d5db; }
     .badge.admin { background: #1e3a8a; color: #93c5fd; }
     .badge.web { background: #065f46; color: #a7f3d0; }
+    .badge.warn { background: #78350f; color: #fde68a; }
     .meta { margin-top: 0.35rem; font-size: 0.84rem; color: #9ca3af; line-height: 1.45; }
     .user-btns { display: flex; gap: 0.45rem; }
   </style>
@@ -51,12 +52,15 @@
         Gerenciar Usuários
       </h1>
       <div class="actions-top">
+        <button type="button" class="primary" id="new-user-btn">+ Novo usuário</button>
         <a class="btn-link" href="/">Voltar ao painel</a>
         <a class="btn-link" href="/logout">Sair</a>
       </div>
     </header>
 
-    <section class="panel">
+    <div class="status" id="status-msg"></div>
+
+    <section class="panel" id="form-panel" style="display:none;">
       <h2 id="form-title">Adicionar novo usuário</h2>
       <form id="user-form">
         <input type="hidden" id="edit-mode" value="">
@@ -73,8 +77,8 @@
 
         <div class="checks-group">
           <div class="checks-title">Pastas / Grupos no Samba e FileBrowser</div>
-          <div class="checks" id="groups-checks"></div>
-          <div class="checks" style="margin-top: 0.5rem;">
+          <div class="checks-grid" id="groups-checks"></div>
+          <div style="margin-top: 0.6rem;">
             <label class="check-item">
               <input type="checkbox" id="f-personal" checked>
               <span>Criar pasta pessoal (<code>/mnt/disk/&lt;usuário&gt;</code>)</span>
@@ -84,14 +88,13 @@
 
         <div class="checks-group">
           <div class="checks-title">Serviços permitidos</div>
-          <div class="checks" id="services-checks"></div>
+          <div class="checks-grid" id="services-checks"></div>
         </div>
 
         <div>
           <button type="submit" class="primary" id="submit-btn">Criar usuário</button>
-          <button type="button" class="secondary" id="cancel-btn" style="display:none;">Cancelar edição</button>
+          <button type="button" class="secondary" id="cancel-btn">Cancelar</button>
         </div>
-        <div class="status" id="status-msg"></div>
       </form>
     </section>
 
@@ -99,10 +102,15 @@
       <h2>Usuários cadastrados</h2>
       <div class="user-list" id="user-list">Carregando...</div>
     </section>
+
+    <section class="panel" id="orphan-panel" style="display:none;">
+      <h2>Usuários removidos (pastas com arquivos)</h2>
+      <div class="user-list" id="orphan-list"></div>
+    </section>
   </main>
 
   <script>
-    let stateData = { users: [], available_groups: [], available_services: [] };
+    let stateData = { users: [], orphan_folders: [], available_groups: [], available_services: [] };
 
     function setStatus(msg, ok) {
       const el = document.getElementById('status-msg');
@@ -139,15 +147,18 @@
         cb.value = s.id;
         cb.checked = selectedServices.includes(s.id);
         const span = document.createElement('span');
-        span.textContent = s.label + ' ';
-        const note = document.createElement('small');
-        note.textContent = '(' + s.note + ')';
-        lbl.append(cb, span, note);
+        span.textContent = s.label;
+        lbl.append(cb, span);
         sWrap.appendChild(lbl);
       });
     }
 
-    function resetForm() {
+    function closeForm() {
+      document.getElementById('edit-mode').value = '';
+      document.getElementById('form-panel').style.display = 'none';
+    }
+
+    function openCreateForm() {
       document.getElementById('edit-mode').value = '';
       document.getElementById('form-title').textContent = 'Adicionar novo usuário';
       const nameInput = document.getElementById('f-name');
@@ -163,8 +174,9 @@
       personalInput.checked = true;
       personalInput.disabled = false;
       document.getElementById('submit-btn').textContent = 'Criar usuário';
-      document.getElementById('cancel-btn').style.display = 'none';
       renderFormChecks(['geral'], ['files'], false);
+      document.getElementById('form-panel').style.display = 'block';
+      nameInput.focus();
     }
 
     function startEdit(u) {
@@ -184,8 +196,8 @@
       personalInput.checked = Boolean(u.personal_folder);
       personalInput.disabled = isStandard;
       document.getElementById('submit-btn').textContent = 'Salvar alterações';
-      document.getElementById('cancel-btn').style.display = 'inline-block';
       renderFormChecks(u.groups || [], u.services || [], isStandard);
+      document.getElementById('form-panel').style.display = 'block';
       window.scrollTo({ top: 0, behavior: 'smooth' });
     }
 
@@ -241,7 +253,7 @@
             delBtn.className = 'danger';
             delBtn.textContent = 'Apagar';
             delBtn.addEventListener('click', async () => {
-              if (!confirm('Remover o usuário "' + u.name + '" do Linux, Samba, Tinyauth e FileBrowser?\n(A pasta /mnt/disk/' + u.name + ' será preservada no disco.)')) {
+              if (!confirm('Remover o usuário "' + u.name + '"?\nSe a pasta /mnt/disk/' + u.name + ' estiver vazia, ela será removida; se tiver arquivos, será mantida abaixo.')) {
                 return;
               }
               setStatus('Removendo ' + u.name + '...', true);
@@ -251,7 +263,7 @@
                 setStatus(res.error || 'Erro ao remover usuário', false);
                 return;
               }
-              if (document.getElementById('edit-mode').value === u.name) resetForm();
+              if (document.getElementById('edit-mode').value === u.name) closeForm();
               setStatus(res.message, true);
               await loadUsers();
             });
@@ -264,16 +276,72 @@
       });
     }
 
+    function renderOrphans() {
+      const panel = document.getElementById('orphan-panel');
+      const wrap = document.getElementById('orphan-list');
+      wrap.replaceChildren();
+      const orphans = stateData.orphan_folders || [];
+      if (!orphans.length) {
+        panel.style.display = 'none';
+        return;
+      }
+      panel.style.display = 'block';
+      orphans.forEach((o) => {
+        const card = document.createElement('div');
+        card.className = 'user-card';
+
+        const left = document.createElement('div');
+        const head = document.createElement('div');
+        head.className = 'user-head';
+        const nm = document.createElement('span');
+        nm.textContent = o.name;
+        const badge = document.createElement('span');
+        badge.className = 'badge warn';
+        badge.textContent = 'Removido';
+        head.append(nm, badge);
+
+        const meta = document.createElement('div');
+        meta.className = 'meta';
+        const sizePart = o.size ? ' (' + o.size + ')' : '';
+        meta.textContent = 'Pasta: /mnt/disk/' + o.name + ' — ' + o.items + (o.items === 1 ? ' item' : ' itens') + sizePart;
+        left.append(head, meta);
+
+        const btns = document.createElement('div');
+        btns.className = 'user-btns';
+        const delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.className = 'danger';
+        delBtn.textContent = 'Apagar pasta';
+        delBtn.addEventListener('click', async () => {
+          if (!confirm('Apagar definitivamente /mnt/disk/' + o.name + ' e TODOS os arquivos dentro dela?')) {
+            return;
+          }
+          setStatus('Apagando pasta ' + o.name + '...', true);
+          const resp = await fetch('/usuarios/api/orphan-folders/' + encodeURIComponent(o.name), { method: 'DELETE' });
+          const res = await resp.json();
+          if (!resp.ok) {
+            setStatus(res.error || 'Erro ao apagar pasta', false);
+            return;
+          }
+          setStatus(res.message, true);
+          await loadUsers();
+        });
+        btns.appendChild(delBtn);
+
+        card.append(left, btns);
+        wrap.appendChild(card);
+      });
+    }
+
     async function loadUsers() {
       const resp = await fetch('/usuarios/api/users');
       stateData = await resp.json();
-      if (!document.getElementById('edit-mode').value) {
-        renderFormChecks(['geral'], ['files']);
-      }
       renderUsers();
+      renderOrphans();
     }
 
-    document.getElementById('cancel-btn').addEventListener('click', resetForm);
+    document.getElementById('new-user-btn').addEventListener('click', openCreateForm);
+    document.getElementById('cancel-btn').addEventListener('click', closeForm);
 
     document.getElementById('user-form').addEventListener('submit', async (e) => {
       e.preventDefault();
@@ -298,7 +366,7 @@
         return;
       }
       setStatus(res.message, true);
-      resetForm();
+      closeForm();
       await loadUsers();
     });
 

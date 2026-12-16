@@ -43,6 +43,7 @@
            href="http://{{ svc.subdomain }}.{{ homelab_domain }}"
            data-port="{{ svc.upstream.split(':')[-1] }}"
            data-subdomain="{{ svc.subdomain }}"
+           data-auth="{{ 'true' if svc.auth | default(false) else 'false' }}"
            data-local-only="{{ 'true' if svc.local_only | default(false) else 'false' }}">
           <div class="svc-name">{{ svc.name }}</div>
 {% if svc.description is defined %}
@@ -84,7 +85,8 @@
           const allowed = new Set(me.allowed_services || []);
           document.querySelectorAll('a.card').forEach((card) => {
             const sub = card.getAttribute('data-subdomain');
-            if (sub && !allowed.has(sub)) {
+            const requiresAuth = card.getAttribute('data-auth') !== 'false';
+            if (sub && requiresAuth && !allowed.has(sub)) {
               card.parentElement.style.display = 'none';
             }
           });

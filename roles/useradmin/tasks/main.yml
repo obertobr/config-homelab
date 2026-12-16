@@ -76,7 +76,7 @@
           'admin_user': homelab_auth_user | default('obertobr'),
           'beszel_email': homelab_beszel_email | default('obertobr@' + (homelab_domain | default('homelab.local'))),
           'groups': homelab_groups | default(['geral', 'canal', 'midia']),
-          'services': (homelab_nginx_services | map(attribute='subdomain') | list) + ['logs'],
+          'services': (homelab_nginx_services | selectattr('auth', 'defined') | selectattr('auth', 'equalto', true) | map(attribute='subdomain') | list) + ['logs'],
           'users': homelab_users
         } | to_json
       }}

@@ -116,7 +116,6 @@ homelab_users:
     services:
       - files
       - jellyfin
-      - home
     admin: false
 
   - name: amigos
@@ -126,7 +125,6 @@ homelab_users:
     services:
       - files
       - jellyfin
-      - home
     admin: false
 
 homelab_service_users:

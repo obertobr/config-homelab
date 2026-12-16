@@ -8,6 +8,7 @@ import json
 import os
 import re
 import secrets
+import shutil
 import subprocess
 import time
 import urllib.parse
@@ -20,6 +21,8 @@ EXTRA_PATH = "/etc/homelab/extra_users.json"
 SSO_CREDS_PATH = "/etc/homelab/service_sso.json"
 TINYAUTH_USERS_PATH = "{{ homelab_docker_dir | default('/opt/homelab') }}/auth/data/users.txt"
 SECRET_PATH = "/etc/homelab/local_auth.secret"
+STORAGE_ROOT = "/mnt/disk"
+RESERVED_DIRS = {"geral", "canal", "midia", "lost+found"}
 SYNC_BIN = "/usr/local/sbin/homelab-sync-users"
 BASE_DIR = "{{ homelab_docker_dir | default('/opt/homelab') }}/useradmin"
 LOCAL_COOKIE_NAME = "homelab_local_session"
@@ -96,6 +99,31 @@ def is_service_allowed(user_info, service):
     if user_info.get("admin"):
         return True
     return service in user_info.get("services", [])
+
+
+def list_orphan_folders(users_map):
+    if not os.path.isdir(STORAGE_ROOT):
+        return []
+    orphans = []
+    for entry in sorted(os.scandir(STORAGE_ROOT), key=lambda e: e.name):
+        name = entry.name
+        if not entry.is_dir(follow_symlinks=False):
+            continue
+        if name.startswith(".") or name in RESERVED_DIRS or name in users_map:
+            continue
+        try:
+            items = len(os.listdir(entry.path))
+        except OSError:
+            items = 0
+        size_str = ""
+        try:
+            du = subprocess.run(["du", "-sh", entry.path], text=True, capture_output=True, check=False)
+            if du.returncode == 0 and du.stdout.strip():
+                size_str = du.stdout.split()[0]
+        except Exception:
+            size_str = ""
+        orphans.append({"name": name, "items": items, "size": size_str})
+    return orphans
 
 
 def user_groups_header(user_info):
@@ -551,16 +579,16 @@ Conectando ao Jellyfin...
                 return
             managed, _, users_map = get_merged_users()
             service_defs = [
-                {"id": "files", "label": "FileBrowser", "note": "Entra na própria conta do usuário"},
-                {"id": "logs", "label": "GoAccess (Logs)", "note": "1 login pelo Tinyauth"},
-                {"id": "painel", "label": "Beszel (Monitoramento)", "note": "Auto-login como obertobr"},
-                {"id": "jellyfin", "label": "Jellyfin", "note": "Auto-login como obertobr"},
-                {"id": "home", "label": "Home Assistant", "note": "Exibe atalho no portal"},
-                {"id": "docker", "label": "Portainer (Docker)", "note": "Auto-login como obertobr"},
-                {"id": "cockpit", "label": "Cockpit", "note": "Libera acesso no portal (mantém 2º login)"},
+                {"id": "files", "label": "FileBrowser"},
+                {"id": "logs", "label": "GoAccess"},
+                {"id": "painel", "label": "Beszel"},
+                {"id": "jellyfin", "label": "Jellyfin"},
+                {"id": "docker", "label": "Portainer"},
+                {"id": "cockpit", "label": "Cockpit"},
             ]
             self.send_json(200, {
                 "users": list(users_map.values()),
+                "orphan_folders": list_orphan_folders(users_map),
                 "available_groups": managed.get("groups", ["geral", "canal", "midia"]),
                 "available_services": service_defs,
             })
@@ -685,21 +713,50 @@ Conectando ao Jellyfin...
 
     def do_DELETE(self):
         parsed = urllib.parse.urlparse(self.path)
-        prefix = "/usuarios/api/users/"
-        if not parsed.path.startswith(prefix):
+        users_prefix = "/usuarios/api/users/"
+        orphan_prefix = "/usuarios/api/orphan-folders/"
+
+        if parsed.path.startswith(orphan_prefix):
+            if not self.require_admin():
+                return
+            folder_name = urllib.parse.unquote(parsed.path[len(orphan_prefix):]).strip()
+            if not USERNAME_RE.match(folder_name) or folder_name.startswith(".") or folder_name in RESERVED_DIRS:
+                self.send_json(400, {"error": "Pasta inválida"})
+                return
+            _, _, users_map = get_merged_users()
+            if folder_name in users_map:
+                self.send_json(409, {"error": "Usuário ainda está ativo"})
+                return
+            target = os.path.realpath(os.path.join(STORAGE_ROOT, folder_name))
+            root_real = os.path.realpath(STORAGE_ROOT) + os.sep
+            if not target.startswith(root_real) or not os.path.isdir(target):
+                self.send_json(404, {"error": "Pasta não encontrada"})
+                return
+            try:
+                shutil.rmtree(target)
+                self.send_json(200, {"message": f"Pasta /mnt/disk/{folder_name} removida com sucesso"})
+            except Exception as e:
+                self.send_json(500, {"error": str(e)})
+            return
+
+        if not parsed.path.startswith(users_prefix):
             self.send_json(404, {"error": "Não encontrado"})
             return
         if not self.require_admin():
             return
-        username = urllib.parse.unquote(parsed.path[len(prefix):]).strip()
+        username = urllib.parse.unquote(parsed.path[len(users_prefix):]).strip()
         try:
             _, extra, _ = get_merged_users()
             if username not in extra:
-                self.send_json(404, {"error": "Usuário não encontrado ou gerenciado pelo Git/Ansible"})
+                self.send_json(404, {"error": "Usuário não encontrado ou não removível"})
                 return
             del extra[username]
             save_extra_and_sync(extra)
-            self.send_json(200, {"message": "Usuário removido (pasta preservada no disco)"})
+            folder = os.path.join(STORAGE_ROOT, username)
+            if os.path.isdir(folder):
+                self.send_json(200, {"message": "Usuário removido (pasta mantida por conter arquivos)"})
+            else:
+                self.send_json(200, {"message": "Usuário e pasta vazia removidos"})
         except Exception as e:
             self.send_json(500, {"error": str(e)})
 
