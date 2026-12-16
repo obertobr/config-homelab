@@ -239,16 +239,77 @@
     - homelab_tailscale_backend_state != 'Running'
     - (tailscale_auth_key | default('')) | length == 0
 
-- name: Exibir link de autenticação manual do Tailscale caso ainda não esteja conectado
-  ansible.builtin.debug:
-    msg: >-
-      Tailscale instalado e aguardando login.
+- name: Obter status atualizado após gerar solicitação de login do Tailscale
+  ansible.builtin.command:
+    cmd: tailscale status --json
+  register: homelab_tailscale_manual_status_raw
+  changed_when: false
+  failed_when: false
+  when:
+    - tailscale_enabled | default(false)
+    - homelab_tailscale_backend_state != 'Running'
+    - (tailscale_auth_key | default('')) | length == 0
+
+- name: Definir URL de autenticação manual do Tailscale
+  ansible.builtin.set_fact:
+    homelab_tailscale_login_url: >-
       {{
         (
           (homelab_tailscale_manual_up.stdout | default('')) ~ ' ' ~ (homelab_tailscale_manual_up.stderr | default(''))
         ) | regex_search('https://login\.tailscale\.com/\S+')
-        | default('Execute `sudo tailscale up` no servidor ou defina `tailscale_auth_key` no Vault.', true)
+        | default(
+          (
+            (homelab_tailscale_manual_status_raw.stdout | from_json).AuthURL
+            if ((homelab_tailscale_manual_status_raw.stdout | default('') | trim).startswith('{'))
+            else ''
+          ),
+          true
+        )
       }}
+  when:
+    - tailscale_enabled | default(false)
+    - homelab_tailscale_backend_state != 'Running'
+    - (tailscale_auth_key | default('')) | length == 0
+
+- name: Aguardar autenticação interativa do Tailscale no navegador
+  ansible.builtin.pause:
+    prompt: |
+      Tailscale ainda não está autenticado neste servidor.
+
+      {% if homelab_tailscale_login_url | default('') | length > 0 %}
+      1) Abra o link abaixo no navegador e autorize este servidor na sua conta Tailscale:
+         {{ homelab_tailscale_login_url }}
+      {% else %}
+      1) Não foi possível capturar o link automaticamente. Em outro terminal execute: `sudo tailscale up`
+      {% endif %}
+
+      2) Depois de concluir o login no navegador (e aprovar Subnet Router / Exit Node no painel),
+         pressione Enter para continuar (ou pressione Enter direto para pular e fazer depois)
+  when:
+    - tailscale_enabled | default(false)
+    - homelab_tailscale_backend_state != 'Running'
+    - (tailscale_auth_key | default('')) | length == 0
+
+- name: Verificar se o Tailscale concluiu a autenticação após a pausa
+  ansible.builtin.command:
+    cmd: tailscale status --json
+  register: homelab_tailscale_post_pause_raw
+  changed_when: false
+  failed_when: false
+  when:
+    - tailscale_enabled | default(false)
+    - homelab_tailscale_backend_state != 'Running'
+    - (tailscale_auth_key | default('')) | length == 0
+
+- name: Informar status pós-autenticação do Tailscale
+  ansible.builtin.debug:
+    msg: >-
+      {% set st = (homelab_tailscale_post_pause_raw.stdout | from_json) if ((homelab_tailscale_post_pause_raw.stdout | default('') | trim).startswith('{')) else {} %}
+      {% if st.BackendState | default('') == 'Running' %}
+      Tailscale conectado! IP: {{ (st.TailscaleIPs | default([])) | first | default('N/A') }} ({{ st.Self.DNSName | default('') }})
+      {% else %}
+      Tailscale ainda aguardando autenticação ({{ st.BackendState | default('Unknown') }}). Link: {{ homelab_tailscale_login_url | default('sudo tailscale up', true) }}
+      {% endif %}
   when:
     - tailscale_enabled | default(false)
     - homelab_tailscale_backend_state != 'Running'
