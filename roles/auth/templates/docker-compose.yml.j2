@@ -1,0 +1,17 @@
+services:
+  tinyauth:
+    image: ghcr.io/tinyauthapp/tinyauth:v5
+    container_name: tinyauth
+    ports:
+      - "127.0.0.1:3000:3000"
+    volumes:
+      - {{ homelab_docker_dir | default('/opt/homelab') }}/auth/data:/data
+    environment:
+      - TINYAUTH_APPURL=https://{{ homelab_public_root | default('hl') }}.{{ homelab_public_domain }}
+      - TINYAUTH_AUTH_USERSFILE=/data/users.txt
+      - TINYAUTH_AUTH_SECURECOOKIE=true
+      - TINYAUTH_AUTH_TRUSTEDPROXIES=127.0.0.1/32,::1/128
+      - TINYAUTH_AUTH_SESSIONEXPIRY=604800
+      - TINYAUTH_UI_TITLE={{ homelab_hostname | default('homelab') }}
+      - TINYAUTH_ANALYTICS_ENABLED=false
+    restart: unless-stopped

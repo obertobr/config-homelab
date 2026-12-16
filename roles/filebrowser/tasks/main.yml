@@ -36,14 +36,10 @@
     mode: "0640"
   notify: Reiniciar FileBrowser
 
-- name: Configurar variável de ambiente do FileBrowser
-  ansible.builtin.template:
-    src: env.j2
-    dest: "{{ homelab_docker_dir | default('/opt/homelab') }}/filebrowser/.env"
-    owner: root
-    group: root
-    mode: "0600"
-  no_log: true
+- name: Remover arquivo .env antigo do FileBrowser quando autenticação por senha está desabilitada
+  ansible.builtin.file:
+    path: "{{ homelab_docker_dir | default('/opt/homelab') }}/filebrowser/.env"
+    state: absent
   notify: Reiniciar FileBrowser
 
 - name: Configurar Docker Compose do FileBrowser
@@ -53,6 +49,57 @@
     owner: root
     group: root
     mode: "0644"
+
+- name: Verificar se usuário admin do FileBrowser ainda usa método password no banco
+  ansible.builtin.shell: |
+    python3 - <<'PY'
+    import json, os, sqlite3
+    db_path = os.environ["FB_DB"]
+    username = os.environ["FB_USER"]
+    if not os.path.exists(db_path):
+        raise SystemExit(0)
+    conn = sqlite3.connect(db_path)
+    row = conn.execute("SELECT user_data FROM users WHERE username = ?", (username,)).fetchone()
+    if row:
+        data = json.loads(row[0])
+        if data.get("loginMethod") != "proxy":
+            print("MIGRATE")
+    PY
+  args:
+    executable: /bin/bash
+  environment:
+    FB_DB: "{{ homelab_docker_dir | default('/opt/homelab') }}/filebrowser/data/database.sqlite"
+    FB_USER: "{{ homelab_filebrowser_admin_user | default('obertobr') }}"
+  register: homelab_filebrowser_proxy_check
+  changed_when: false
+
+- name: Parar FileBrowser para migrar usuário admin para proxy
+  community.docker.docker_compose_v2:
+    project_src: "{{ homelab_docker_dir | default('/opt/homelab') }}/filebrowser"
+    state: stopped
+  when: "'MIGRATE' in homelab_filebrowser_proxy_check.stdout"
+
+- name: Migrar usuário admin do FileBrowser para autenticação por proxy
+  ansible.builtin.shell: |
+    python3 - <<'PY'
+    import json, os, sqlite3
+    db_path = os.environ["FB_DB"]
+    username = os.environ["FB_USER"]
+    conn = sqlite3.connect(db_path)
+    row = conn.execute("SELECT user_id, user_data FROM users WHERE username = ?", (username,)).fetchone()
+    if row:
+        data = json.loads(row[1])
+        data["loginMethod"] = "proxy"
+        data["password"] = ""
+        conn.execute("UPDATE users SET user_data = ? WHERE user_id = ?", (json.dumps(data), row[0]))
+        conn.commit()
+    PY
+  args:
+    executable: /bin/bash
+  environment:
+    FB_DB: "{{ homelab_docker_dir | default('/opt/homelab') }}/filebrowser/data/database.sqlite"
+    FB_USER: "{{ homelab_filebrowser_admin_user | default('obertobr') }}"
+  when: "'MIGRATE' in homelab_filebrowser_proxy_check.stdout"
 
 - name: Garantir que o container do FileBrowser esteja ativo
   community.docker.docker_compose_v2:

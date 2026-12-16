@@ -1,7 +1,33 @@
+geo $homelab_is_lan {
+    default 0;
+    127.0.0.1/32 1;
+    ::1/128 1;
+    10.0.0.0/8 1;
+    172.16.0.0/12 1;
+    192.168.0.0/16 1;
+    fc00::/7 1;
+    fe80::/10 1;
+}
+
+map $homelab_is_lan $homelab_local_proxy_user {
+    1 "{{ homelab_filebrowser_admin_user | default('obertobr') }}";
+    default "";
+}
+
+map $homelab_is_lan $homelab_local_proxy_groups {
+    1 "admin";
+    default "";
+}
+
+map $tinyauth_user $homelab_tinyauth_groups {
+    "{{ homelab_filebrowser_admin_user | default('obertobr') }}" "admin";
+    default "";
+}
+
 server {
     listen 80 default_server;
     listen [::]:80 default_server;
-    server_name {{ homelab_hostname }}.{{ homelab_domain }} {{ homelab_hostname }}{% if homelab_public_domain | default('') | length > 0 %} {{ homelab_public_root | default('hl') }}.{{ homelab_public_domain }}{% endif %} _;
+    server_name {{ homelab_hostname }}.{{ homelab_domain }} {{ homelab_hostname }} _;
 
     root /var/www/homelab;
     index index.html;
@@ -17,10 +43,82 @@ server {
     }
 }
 
+{% if homelab_public_domain | default('') | length > 0 %}
 server {
     listen 80;
     listen [::]:80;
-    server_name logs.{{ homelab_domain }}{% if homelab_public_domain | default('') | length > 0 %} logs{{ homelab_public_suffix | default('') }}.{{ homelab_public_domain }}{% endif %};
+    server_name {{ homelab_public_root | default('hl') }}.{{ homelab_public_domain }};
+
+    root /var/www/homelab;
+    index index.html;
+
+    location = /_tinyauth {
+        internal;
+        proxy_pass http://127.0.0.1:3000/api/auth/nginx;
+        proxy_pass_request_body off;
+        proxy_set_header Content-Length "";
+        proxy_set_header X-Forwarded-Proto $homelab_forwarded_proto;
+        proxy_set_header X-Forwarded-Host $http_host;
+        proxy_set_header X-Forwarded-Uri $request_uri;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    }
+
+    location @tinyauth_login {
+        return 302 $tinyauth_redirect;
+    }
+
+    location = /favicon.svg {
+        try_files /favicon.svg =404;
+    }
+
+    location ~ ^/(login|logout|continue|forgot-password|totp|unauthorized|background\.webp|favicon-96x96\.png|apple-touch-icon\.png|site\.webmanifest|favicon\.ico)$ {
+        proxy_pass http://127.0.0.1:3000;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $homelab_forwarded_proto;
+    }
+
+    location ^~ /api/ {
+        proxy_pass http://127.0.0.1:3000;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $homelab_forwarded_proto;
+    }
+
+    location ^~ /assets/ {
+        proxy_pass http://127.0.0.1:3000;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $homelab_forwarded_proto;
+    }
+
+    location /logs/ {
+        auth_request /_tinyauth;
+        auth_request_set $tinyauth_redirect $upstream_http_x_tinyauth_location;
+        error_page 401 = @tinyauth_login;
+
+        alias /var/www/goaccess/;
+        index index.html;
+        try_files $uri $uri/ =404;
+    }
+
+    location / {
+        auth_request /_tinyauth;
+        auth_request_set $tinyauth_redirect $upstream_http_x_tinyauth_location;
+        error_page 401 = @tinyauth_login;
+
+        try_files $uri $uri/ =404;
+    }
+}
+{% endif %}
+
+server {
+    listen 80;
+    listen [::]:80;
+    server_name logs.{{ homelab_domain }};
 
     root /var/www/goaccess;
     index index.html;
@@ -30,11 +128,45 @@ server {
     }
 }
 
+{% if homelab_public_domain | default('') | length > 0 %}
+server {
+    listen 80;
+    listen [::]:80;
+    server_name logs{{ homelab_public_suffix | default('') }}.{{ homelab_public_domain }};
+
+    root /var/www/goaccess;
+    index index.html;
+
+    location = /_tinyauth {
+        internal;
+        proxy_pass http://127.0.0.1:3000/api/auth/nginx;
+        proxy_pass_request_body off;
+        proxy_set_header Content-Length "";
+        proxy_set_header X-Forwarded-Proto $homelab_forwarded_proto;
+        proxy_set_header X-Forwarded-Host $http_host;
+        proxy_set_header X-Forwarded-Uri $request_uri;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    }
+
+    location @tinyauth_login {
+        return 302 $tinyauth_redirect;
+    }
+
+    location / {
+        auth_request /_tinyauth;
+        auth_request_set $tinyauth_redirect $upstream_http_x_tinyauth_location;
+        error_page 401 = @tinyauth_login;
+
+        try_files $uri $uri/ =404;
+    }
+}
+{% endif %}
+
 {% for svc in homelab_nginx_services %}
 server {
     listen 80;
     listen [::]:80;
-    server_name {{ svc.subdomain }}.{{ homelab_domain }}{% if homelab_public_domain | default('') | length > 0 %} {{ svc.subdomain }}{{ homelab_public_suffix | default('') }}.{{ homelab_public_domain }}{% endif %};
+    server_name {{ svc.subdomain }}.{{ homelab_domain }};
 
     client_max_body_size 0;
 
@@ -45,6 +177,13 @@ server {
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $homelab_forwarded_proto;
+{% if svc.proxy_auth | default(false) %}
+        proxy_set_header Authorization "";
+        proxy_set_header X-Forwarded-User $homelab_local_proxy_user;
+        proxy_set_header X-Forwarded-Groups $homelab_local_proxy_groups;
+{% else %}
+        proxy_set_header X-Forwarded-User "";
+{% endif %}
 {% if svc.websocket | default(false) %}
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection "upgrade";
@@ -54,5 +193,62 @@ server {
 {% endif %}
     }
 }
+
+{% if homelab_public_domain | default('') | length > 0 %}
+server {
+    listen 80;
+    listen [::]:80;
+    server_name {{ svc.subdomain }}{{ homelab_public_suffix | default('') }}.{{ homelab_public_domain }};
+
+    client_max_body_size 0;
+
+{% if svc.auth | default(false) %}
+    location = /_tinyauth {
+        internal;
+        proxy_pass http://127.0.0.1:3000/api/auth/nginx;
+        proxy_pass_request_body off;
+        proxy_set_header Content-Length "";
+        proxy_set_header X-Forwarded-Proto $homelab_forwarded_proto;
+        proxy_set_header X-Forwarded-Host $http_host;
+        proxy_set_header X-Forwarded-Uri $request_uri;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    }
+
+    location @tinyauth_login {
+        return 302 $tinyauth_redirect;
+    }
+{% endif %}
+
+    location / {
+{% if svc.auth | default(false) %}
+        auth_request /_tinyauth;
+        auth_request_set $tinyauth_redirect $upstream_http_x_tinyauth_location;
+        auth_request_set $tinyauth_user $upstream_http_remote_user;
+        error_page 401 = @tinyauth_login;
+{% endif %}
+
+        proxy_pass {{ svc.upstream }};
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $homelab_forwarded_proto;
+{% if svc.proxy_auth | default(false) and (svc.auth | default(false)) %}
+        proxy_set_header Authorization "";
+        proxy_set_header X-Forwarded-User $tinyauth_user;
+        proxy_set_header X-Forwarded-Groups $homelab_tinyauth_groups;
+{% else %}
+        proxy_set_header X-Forwarded-User "";
+{% endif %}
+{% if svc.websocket | default(false) %}
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+{% endif %}
+{% if not (svc.buffering | default(true)) %}
+        proxy_buffering off;
+{% endif %}
+    }
+}
+{% endif %}
 
 {% endfor %}

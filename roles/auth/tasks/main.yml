@@ -1,0 +1,78 @@
+---
+- name: Garantir suporte ao bcrypt em Python para o usuário do Tinyauth
+  ansible.builtin.apt:
+    name: python3-bcrypt
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Garantir diretórios do Tinyauth
+  ansible.builtin.file:
+    path: "{{ homelab_docker_dir | default('/opt/homelab') }}/auth/{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - ""
+    - data
+
+- name: Sincronizar arquivo de usuários do Tinyauth com a senha do Vault
+  ansible.builtin.shell: |
+    python3 - <<'PY'
+    import os, bcrypt
+
+    users_file = os.environ["TINYAUTH_USERS_FILE"]
+    username = os.environ["TINYAUTH_USER"]
+    password = os.environ["TINYAUTH_PASSWORD"].encode("utf-8")
+
+    current_hash = None
+    if os.path.exists(users_file):
+        with open(users_file, "r", encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if line.startswith(username + ":"):
+                    parts = line.split(":", 2)
+                    if len(parts) >= 2:
+                        current_hash = parts[1]
+                    break
+
+    valid = False
+    if current_hash:
+        try:
+            valid = bcrypt.checkpw(password, current_hash.encode("utf-8"))
+        except ValueError:
+            valid = False
+
+    if not valid:
+        new_hash = bcrypt.hashpw(password, bcrypt.gensalt(rounds=10)).decode("utf-8")
+        tmp = users_file + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(f"{username}:{new_hash}\n")
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, users_file)
+        print("CHANGED")
+    PY
+  args:
+    executable: /bin/bash
+  environment:
+    TINYAUTH_USERS_FILE: "{{ homelab_docker_dir | default('/opt/homelab') }}/auth/data/users.txt"
+    TINYAUTH_USER: "{{ homelab_auth_user | default('obertobr') }}"
+    TINYAUTH_PASSWORD: "{{ samba_passwords[homelab_auth_user | default('obertobr')] }}"
+  register: homelab_auth_users_sync
+  changed_when: "'CHANGED' in homelab_auth_users_sync.stdout"
+  no_log: true
+  notify: Reiniciar Tinyauth
+
+- name: Configurar Docker Compose do Tinyauth
+  ansible.builtin.template:
+    src: docker-compose.yml.j2
+    dest: "{{ homelab_docker_dir | default('/opt/homelab') }}/auth/docker-compose.yml"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Garantir que o container do Tinyauth esteja ativo
+  community.docker.docker_compose_v2:
+    project_src: "{{ homelab_docker_dir | default('/opt/homelab') }}/auth"
+    state: present

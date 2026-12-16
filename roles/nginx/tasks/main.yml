@@ -44,10 +44,18 @@
     - /var/www/goaccess
     - /var/lib/goaccess
 
-- name: Publicar página inicial do homelab
+- name: Publicar página inicial e ícone do homelab
   ansible.builtin.template:
     src: index.html.j2
     dest: /var/www/homelab/index.html
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Publicar ícone SVG do painel
+  ansible.builtin.copy:
+    src: favicon.svg
+    dest: /var/www/homelab/favicon.svg
     owner: root
     group: root
     mode: "0644"
@@ -72,6 +80,9 @@
   ansible.builtin.command:
     cmd: /usr/sbin/nginx -t
   changed_when: false
+
+- name: Aplicar recarga imediata do Nginx caso haja mudanças
+  ansible.builtin.meta: flush_handlers
 
 - name: Instalar script gerador de relatório GoAccess
   ansible.builtin.template:
