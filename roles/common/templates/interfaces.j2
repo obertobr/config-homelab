@@ -1,0 +1,10 @@
+source /etc/network/interfaces.d/*
+
+auto lo
+iface lo inet loopback
+
+auto {{ homelab_primary_iface }}
+iface {{ homelab_primary_iface }} inet static
+    address {{ homelab_static_ip }}/{{ homelab_static_prefix | default(24) }}
+    gateway {{ homelab_static_gateway }}
+    dns-nameservers {{ homelab_static_dns | join(' ') }}

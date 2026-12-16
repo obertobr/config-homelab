@@ -1,0 +1,167 @@
+---
+- name: Detectar interface de rede principal para IP fixo
+  ansible.builtin.shell: |
+    set -euo pipefail
+    iface=$(ip -o -4 route show default | awk '$5 != "tailscale0" && $5 !~ /^(docker|br-|veth|virbr)/ {print $5; exit}')
+    if [[ -z "$iface" ]]; then
+      for path in /sys/class/net/*; do
+        dev=$(basename "$path")
+        [[ "$dev" == "lo" || "$dev" == "tailscale0" ]] && continue
+        [[ "$dev" =~ ^(docker|br-|veth|virbr|wl) ]] && continue
+        iface="$dev"
+        break
+      done
+    fi
+    printf '%s\n' "$iface"
+  args:
+    executable: /bin/bash
+  register: homelab_primary_iface_cmd
+  changed_when: false
+  when: (homelab_static_ip | default('')) | length > 0
+
+- name: Definir interface principal detectada
+  ansible.builtin.set_fact:
+    homelab_primary_iface: "{{ homelab_primary_iface_cmd.stdout | trim }}"
+  when: (homelab_static_ip | default('')) | length > 0
+
+- name: Verificar se o NetworkManager está ativo
+  ansible.builtin.command:
+    cmd: systemctl is-active NetworkManager
+  register: homelab_nm_active
+  changed_when: false
+  failed_when: false
+  when:
+    - (homelab_static_ip | default('')) | length > 0
+    - (homelab_primary_iface | default('')) | length > 0
+
+- name: Configurar IP fixo e DNS via NetworkManager quando ativo
+  ansible.builtin.shell: |
+    python3 - <<'PY'
+    import os, subprocess, sys
+
+    iface = os.environ["HL_IFACE"]
+    target_addr = f"{os.environ['HL_IP']}/{os.environ['HL_PREFIX']}"
+    target_gw = os.environ["HL_GW"]
+    target_dns = [x.strip() for x in os.environ["HL_DNS"].split(",") if x.strip()]
+
+    out = subprocess.check_output(["nmcli", "-t", "-f", "NAME,DEVICE", "connection", "show", "--active"], text=True)
+    con_name = ""
+    for line in out.splitlines():
+        if ":" in line:
+            name, dev = line.rsplit(":", 1)
+            if dev == iface:
+                con_name = name
+                break
+
+    if not con_name:
+        all_out = subprocess.check_output(["nmcli", "-t", "-f", "NAME,TYPE", "connection", "show"], text=True)
+        for line in all_out.splitlines():
+            if ":" in line:
+                name, ctype = line.rsplit(":", 1)
+                if ctype == "802-3-ethernet":
+                    con_name = name
+                    break
+
+    if not con_name:
+        print(f"Nenhuma conexão encontrada para {iface}", file=sys.stderr)
+        sys.exit(1)
+
+    cur_raw = subprocess.check_output(
+        ["nmcli", "-g", "ipv4.method,ipv4.addresses,ipv4.gateway,ipv4.dns,ipv4.ignore-auto-dns", "connection", "show", con_name],
+        text=True,
+    ).splitlines()
+    cur_method = cur_raw[0].strip() if len(cur_raw) > 0 else ""
+    cur_addr = [x.strip() for x in cur_raw[1].split(",") if x.strip()] if len(cur_raw) > 1 else []
+    cur_gw = cur_raw[2].strip() if len(cur_raw) > 2 else ""
+    cur_dns = [x.strip() for x in cur_raw[3].split(",") if x.strip()] if len(cur_raw) > 3 else []
+    cur_ignore_auto = cur_raw[4].strip() if len(cur_raw) > 4 else ""
+
+    if (
+        cur_method == "manual"
+        and cur_addr == [target_addr]
+        and cur_gw == target_gw
+        and cur_dns == target_dns
+        and cur_ignore_auto == "yes"
+    ):
+        print("NOCHANGE")
+        sys.exit(0)
+
+    subprocess.run(
+        [
+            "nmcli", "connection", "modify", con_name,
+            "connection.interface-name", iface,
+            "ipv4.method", "manual",
+            "ipv4.addresses", target_addr,
+            "ipv4.gateway", target_gw,
+            "ipv4.dns", ",".join(target_dns),
+            "ipv4.ignore-auto-dns", "yes",
+        ],
+        check=True,
+    )
+    subprocess.run(["nmcli", "connection", "up", con_name], check=True)
+    print("CHANGED")
+    PY
+  args:
+    executable: /bin/bash
+  environment:
+    HL_IFACE: "{{ homelab_primary_iface }}"
+    HL_IP: "{{ homelab_static_ip }}"
+    HL_PREFIX: "{{ homelab_static_prefix | default(24) }}"
+    HL_GW: "{{ homelab_static_gateway }}"
+    HL_DNS: "{{ homelab_static_dns | join(',') }}"
+  register: homelab_nm_static_apply
+  changed_when: "'CHANGED' in homelab_nm_static_apply.stdout"
+  when:
+    - (homelab_static_ip | default('')) | length > 0
+    - (homelab_primary_iface | default('')) | length > 0
+    - (homelab_nm_active.rc | default(1)) == 0
+
+- name: Configurar IP fixo via ifupdown quando NetworkManager não está ativo
+  ansible.builtin.template:
+    src: interfaces.j2
+    dest: /etc/network/interfaces
+    owner: root
+    group: root
+    mode: "0644"
+  register: homelab_ifupdown_conf
+  when:
+    - (homelab_static_ip | default('')) | length > 0
+    - (homelab_primary_iface | default('')) | length > 0
+    - (homelab_nm_active.rc | default(1)) != 0
+
+- name: Verificar se /etc/resolv.conf é link simbólico gerenciado
+  ansible.builtin.stat:
+    path: /etc/resolv.conf
+  register: homelab_resolv_stat
+  when:
+    - (homelab_static_ip | default('')) | length > 0
+    - (homelab_primary_iface | default('')) | length > 0
+    - (homelab_nm_active.rc | default(1)) != 0
+
+- name: Configurar DNS em /etc/resolv.conf no modo ifupdown
+  ansible.builtin.template:
+    src: resolv.conf.j2
+    dest: /etc/resolv.conf
+    owner: root
+    group: root
+    mode: "0644"
+  when:
+    - (homelab_static_ip | default('')) | length > 0
+    - (homelab_primary_iface | default('')) | length > 0
+    - (homelab_nm_active.rc | default(1)) != 0
+    - not (homelab_resolv_stat.stat.islnk | default(false))
+
+- name: Aplicar IP fixo na interface ifupdown caso tenha mudado
+  ansible.builtin.shell: |
+    set -euo pipefail
+    PATH="$PATH:/usr/sbin:/sbin"
+    pkill -f "dhclient.*{{ homelab_primary_iface }}" || true
+    ip addr flush dev "{{ homelab_primary_iface }}"
+    systemctl restart networking
+  args:
+    executable: /bin/bash
+  when:
+    - (homelab_static_ip | default('')) | length > 0
+    - (homelab_primary_iface | default('')) | length > 0
+    - (homelab_nm_active.rc | default(1)) != 0
+    - homelab_ifupdown_conf.changed

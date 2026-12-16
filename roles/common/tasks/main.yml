@@ -21,3 +21,6 @@
     state: present
     update_cache: true
     cache_valid_time: 3600
+
+- name: Configurar rede com IP fixo e DNS
+  ansible.builtin.include_tasks: network.yml

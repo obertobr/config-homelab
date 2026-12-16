@@ -5,6 +5,12 @@ homelab_public_domain: obertobr.space
 homelab_public_suffix: "-hl"
 homelab_public_root: hl
 homelab_timezone: America/Sao_Paulo
+homelab_static_ip: "192.168.0.3"
+homelab_static_prefix: 24
+homelab_static_gateway: "192.168.0.1"
+homelab_static_dns:
+  - "1.1.1.1"
+  - "8.8.8.8"
 homelab_storage_label: homelab-disk
 homelab_docker_dir: /opt/homelab
 homelab_backup_keep_count: 7
