@@ -79,9 +79,28 @@
     group: root
     mode: "0755"
 
+- name: Garantir diretório de override do serviço Docker
+  ansible.builtin.file:
+    path: /etc/systemd/system/docker.service.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Ordenar inicialização do Docker após a montagem de /mnt/disk
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/docker.service.d/homelab-mount.conf
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      [Unit]
+      After=mnt-disk.mount
+
 - name: Garantir que o Docker e o containerd estejam ativos
   ansible.builtin.systemd_service:
     name: "{{ item }}"
+    daemon_reload: true
     state: started
     enabled: true
   loop:

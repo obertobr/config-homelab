@@ -1,6 +1,7 @@
 [Unit]
 Description=Homelab User Admin and Auth Proxy
-After=network.target docker.service
+Wants=network-online.target
+After=network-online.target docker.service mnt-disk.mount
 
 [Service]
 Type=simple

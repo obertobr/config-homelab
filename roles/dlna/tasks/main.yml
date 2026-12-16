@@ -21,6 +21,9 @@
     group: root
     mode: "0644"
     content: |
+      [Unit]
+      After=mnt-disk.mount
+
       [Service]
       User=media
       Group=midia
