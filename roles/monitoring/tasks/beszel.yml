@@ -64,6 +64,66 @@
   delay: 2
   changed_when: false
 
+- name: Migrar e-mail da conta Beszel caso ainda esteja no domínio local antigo
+  ansible.builtin.shell: |
+    python3 - <<'PY'
+    import json, os, sys, urllib.error, urllib.parse, urllib.request
+
+    base = "http://127.0.0.1:8090"
+    target = os.environ["BESZEL_TARGET_EMAIL"]
+    legacy = os.environ["BESZEL_LEGACY_EMAIL"]
+    pw = os.environ["BESZEL_ADMIN_PW"]
+
+    def req(method, path, token=None, payload=None):
+        headers = {"Content-Type": "application/json"}
+        if token:
+            headers["Authorization"] = token
+        data = json.dumps(payload).encode() if payload is not None else None
+        r = urllib.request.Request(base + path, data=data, headers=headers, method=method)
+        try:
+            with urllib.request.urlopen(r, timeout=10) as resp:
+                raw = resp.read().decode()
+                return resp.status, (json.loads(raw) if raw.strip() else {})
+        except urllib.error.HTTPError as e:
+            return e.code, {}
+
+    st, _ = req("POST", "/api/collections/users/auth-with-password", payload={"identity": target, "password": pw})
+    if st == 200 or target == legacy:
+        print("NOCHANGE")
+        sys.exit(0)
+
+    st_su, su = req("POST", "/api/collections/_superusers/auth-with-password", payload={"identity": legacy, "password": pw})
+    if st_su != 200:
+        print("NOCHANGE")
+        sys.exit(0)
+
+    tok = su["token"]
+    su_id = su["record"]["id"]
+    changed = False
+
+    flt = urllib.parse.quote(f'email="{legacy}"')
+    _, ulist = req("GET", f"/api/collections/users/records?filter={flt}", token=tok)
+    for u in ulist.get("items", []):
+        ust, _ = req("PATCH", f"/api/collections/users/records/{u['id']}", token=tok, payload={"email": target, "verified": True})
+        if ust == 200:
+            changed = True
+
+    sst, _ = req("PATCH", f"/api/collections/_superusers/records/{su_id}", token=tok, payload={"email": target})
+    if sst == 200:
+        changed = True
+
+    print("CHANGED" if changed else "NOCHANGE")
+    PY
+  args:
+    executable: /bin/bash
+  environment:
+    BESZEL_TARGET_EMAIL: "{{ homelab_beszel_email | default('obertobr@' + (homelab_domain | default('homelab.local'))) }}"
+    BESZEL_LEGACY_EMAIL: "obertobr@{{ homelab_domain | default('homelab.local') }}"
+    BESZEL_ADMIN_PW: "{{ samba_passwords[homelab_beszel_user | default('obertobr')] }}"
+  no_log: true
+  register: homelab_beszel_email_migrate
+  changed_when: "'CHANGED' in homelab_beszel_email_migrate.stdout"
+
 - name: Autenticar na API do Beszel Hub
   ansible.builtin.uri:
     url: http://127.0.0.1:8090/api/collections/users/auth-with-password
