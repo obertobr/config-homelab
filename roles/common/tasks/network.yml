@@ -151,17 +151,30 @@
     - (homelab_nm_active.rc | default(1)) != 0
     - not (homelab_resolv_stat.stat.islnk | default(false))
 
+- name: Verificar IP atual da interface no modo ifupdown
+  ansible.builtin.command:
+    cmd: "ip -o -4 addr show dev {{ homelab_primary_iface }}"
+  register: homelab_ifupdown_addrs
+  changed_when: false
+  failed_when: false
+  when:
+    - (homelab_static_ip | default('')) | length > 0
+    - (homelab_primary_iface | default('')) | length > 0
+    - (homelab_nm_active.rc | default(1)) != 0
+
 - name: Aplicar IP fixo na interface ifupdown caso tenha mudado
   ansible.builtin.shell: |
     set -euo pipefail
     PATH="$PATH:/usr/sbin:/sbin"
-    pkill -f "dhclient.*{{ homelab_primary_iface }}" || true
-    ip addr flush dev "{{ homelab_primary_iface }}"
-    systemctl restart networking
+    ifdown --force "{{ homelab_primary_iface }}" 2>/dev/null || true
+    pkill -f "dhclient.*{{ homelab_primary_iface }}" 2>/dev/null || true
+    pkill -f "dhcpcd.*{{ homelab_primary_iface }}" 2>/dev/null || true
+    ip addr flush dev "{{ homelab_primary_iface }}" || true
+    ifup --force "{{ homelab_primary_iface }}"
   args:
     executable: /bin/bash
   when:
     - (homelab_static_ip | default('')) | length > 0
     - (homelab_primary_iface | default('')) | length > 0
     - (homelab_nm_active.rc | default(1)) != 0
-    - homelab_ifupdown_conf.changed
+    - homelab_ifupdown_conf.changed or ((homelab_static_ip ~ '/' ~ (homelab_static_prefix | default(24) | string)) not in (homelab_ifupdown_addrs.stdout | default('')))
