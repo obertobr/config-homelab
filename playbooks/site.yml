@@ -17,4 +17,5 @@
     - portainer
     - mdns
     - nginx
+    - cloudflare_tunnel
     - security

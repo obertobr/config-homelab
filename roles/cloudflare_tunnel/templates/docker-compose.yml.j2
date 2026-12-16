@@ -1,0 +1,9 @@
+services:
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: cloudflared
+    network_mode: host
+    env_file:
+      - .env
+    command: tunnel --no-autoupdate run
+    restart: unless-stopped

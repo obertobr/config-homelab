@@ -1,0 +1,5 @@
+---
+- name: Reiniciar Cloudflare Tunnel
+  community.docker.docker_compose_v2:
+    project_src: "{{ homelab_docker_dir | default('/opt/homelab') }}/cloudflare-tunnel"
+    state: restarted

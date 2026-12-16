@@ -20,14 +20,14 @@
     <ul>
 {% for svc in homelab_nginx_services %}
       <li>
-        <a href="http://{{ svc.subdomain }}.{{ homelab_domain }}" data-port="{{ svc.upstream.split(':')[-1] }}">
+        <a href="http://{{ svc.subdomain }}.{{ homelab_domain }}" data-port="{{ svc.upstream.split(':')[-1] }}" data-subdomain="{{ svc.subdomain }}">
           {{ svc.name }}
           <small>http://{{ svc.subdomain }}.{{ homelab_domain }}</small>
         </a>
       </li>
 {% endfor %}
       <li>
-        <a href="/logs/">
+        <a href="/logs/" data-subdomain="logs">
           GoAccess (Logs Web)
           <small>/logs/ ou http://logs.{{ homelab_domain }}</small>
         </a>
@@ -40,6 +40,11 @@
         const port = el.getAttribute('data-port');
         const proto = port === '9090' ? 'https:' : 'http:';
         el.href = `${proto}//${location.hostname}:${port}`;
+      });
+    } else if ('{{ homelab_public_domain | default("") }}' && location.hostname === '{{ homelab_public_root | default("hl") }}.{{ homelab_public_domain | default("") }}') {
+      document.querySelectorAll('a[data-subdomain]').forEach((el) => {
+        const sub = el.getAttribute('data-subdomain');
+        el.href = `${location.protocol}//${sub}{{ homelab_public_suffix | default("") }}.{{ homelab_public_domain | default("") }}`;
       });
     }
   </script>
