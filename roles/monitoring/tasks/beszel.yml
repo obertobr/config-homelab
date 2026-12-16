@@ -199,7 +199,21 @@
   community.docker.docker_compose_v2:
     project_src: "{{ homelab_docker_dir | default('/opt/homelab') }}/monitoring"
     state: present
+  register: homelab_beszel_compose_up
   when: homelab_beszel_auth.status == 200
+
+- name: Aguardar API do Beszel Hub responder após recriação dos containers
+  ansible.builtin.uri:
+    url: http://127.0.0.1:8090/api/health
+    status_code: 200
+  register: homelab_beszel_post_up_health
+  until: homelab_beszel_post_up_health.status == 200
+  retries: 15
+  delay: 2
+  changed_when: false
+  when:
+    - homelab_beszel_auth.status == 200
+    - homelab_beszel_compose_up.changed
 
 - name: Sincronizar servidor SMTP do Beszel via PocketBase API
   ansible.builtin.shell: |
