@@ -167,8 +167,8 @@
     set -euo pipefail
     PATH="$PATH:/usr/sbin:/sbin"
     ifdown --force "{{ homelab_primary_iface }}" 2>/dev/null || true
-    pkill -f "dhclient.*{{ homelab_primary_iface }}" 2>/dev/null || true
-    pkill -f "dhcpcd.*{{ homelab_primary_iface }}" 2>/dev/null || true
+    pkill -x dhclient 2>/dev/null || true
+    pkill -x dhcpcd 2>/dev/null || true
     ip addr flush dev "{{ homelab_primary_iface }}" || true
     ifup --force "{{ homelab_primary_iface }}"
   args:
