@@ -150,19 +150,19 @@
 - name: Aplicar configurações declaradas no Tailscale já autenticado
   ansible.builtin.shell: |
     python3 - <<'PY'
-    import json, subprocess, sys
+    import json, os, subprocess, sys
 
-    prefs_raw = {{ homelab_tailscale_prefs_raw.stdout | default('{}') | to_json }}
     try:
-        prefs = json.loads(prefs_raw)
+        prefs = json.loads(os.environ.get("HOMELAB_TS_PREFS", "{}"))
     except Exception:
         prefs = {}
 
-    desired_hostname = {{ (tailscale_hostname | default(homelab_hostname)) | to_json }}
-    desired_accept_dns = {{ (tailscale_accept_dns | default(false) | bool) | to_json }}
-    desired_ssh = {{ (tailscale_ssh | default(false) | bool) | to_json }}
-    desired_exit = {{ (tailscale_advertise_exit_node | default(true) | bool) | to_json }}
-    desired_lan = {{ homelab_tailscale_routes_list | to_json }}
+    desired = json.loads(os.environ["HOMELAB_TS_DESIRED"])
+    desired_hostname = desired["hostname"]
+    desired_accept_dns = bool(desired["accept_dns"])
+    desired_ssh = bool(desired["ssh"])
+    desired_exit = bool(desired["exit_node"])
+    desired_lan = desired["routes"]
 
     expected_routes = sorted(set(desired_lan + (["0.0.0.0/0", "::/0"] if desired_exit else [])))
     current_routes = sorted(set(prefs.get("AdvertiseRoutes") or []))
@@ -191,6 +191,18 @@
     PY
   args:
     executable: /bin/bash
+  environment:
+    HOMELAB_TS_PREFS: "{{ homelab_tailscale_prefs_raw.stdout | default('{}') }}"
+    HOMELAB_TS_DESIRED: >-
+      {{
+        {
+          'hostname': (tailscale_hostname | default(homelab_hostname)),
+          'accept_dns': (tailscale_accept_dns | default(false) | bool),
+          'ssh': (tailscale_ssh | default(false) | bool),
+          'exit_node': (tailscale_advertise_exit_node | default(true) | bool),
+          'routes': homelab_tailscale_routes_list
+        } | to_json
+      }}
   register: homelab_tailscale_apply
   changed_when: "'CHANGED' in homelab_tailscale_apply.stdout"
   when:
