@@ -1,4 +1,4 @@
 PermitRootLogin no
-PasswordAuthentication yes
+PasswordAuthentication {{ 'yes' if (homelab_ssh_password_authentication | default(true) | bool) else 'no' }}
 MaxAuthTries 4
 X11Forwarding no

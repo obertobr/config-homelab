@@ -59,6 +59,14 @@
     comment: "{{ item.comment | default(omit) }}"
   loop: "{{ homelab_firewall_ports | default([]) }}"
 
+- name: Remover regra antiga da porta 8090 no UFW quando o Beszel é restrito ao loopback
+  community.general.ufw:
+    rule: allow
+    port: "8090"
+    proto: tcp
+    delete: true
+  when: "'8090' not in (homelab_firewall_ports | default([]) | map(attribute='port') | map('string') | list)"
+
 - name: Permitir tráfego de entrada e roteamento pela interface Tailscale no UFW
   community.general.ufw:
     rule: allow
