@@ -9,7 +9,11 @@ homelab_storage_label: homelab-disk
 homelab_docker_dir: /opt/homelab
 homelab_backup_keep_count: 7
 homelab_swapfile_size: 2G
-homelab_ssh_password_authentication: true
+homelab_ssh_password_authentication: false
+homelab_ssh_authorized_keys:
+  - "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIA/dR1owDM61xJ0yVX9Bra7THcmy5YJeys107H3JotQe obertobr-computador"
+  - "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPDH6XTkaH8YY82G45O8iK42NRMX/QaBc6L3pK+4+Kqw obertobr-celular"
+  - "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICJQn3oGu9YPH3/Czqtbk+yGFExEZqEMK4Z1FbzINuFM obertobr-notebook"
 
 homelab_firewall_ports:
   - port: "22"

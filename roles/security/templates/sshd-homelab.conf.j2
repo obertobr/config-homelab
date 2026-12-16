@@ -1,4 +1,6 @@
 PermitRootLogin no
-PasswordAuthentication {{ 'yes' if (homelab_ssh_password_authentication | default(true) | bool) else 'no' }}
+PubkeyAuthentication yes
+PasswordAuthentication {{ 'yes' if ((homelab_ssh_password_authentication | default(true) | bool) or ((homelab_ssh_authorized_keys | default([])) | length == 0)) else 'no' }}
+KbdInteractiveAuthentication no
 MaxAuthTries 4
 X11Forwarding no

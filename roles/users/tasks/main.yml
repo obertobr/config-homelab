@@ -29,3 +29,11 @@
   loop: "{{ homelab_users }}"
   loop_control:
     loop_var: homelab_user
+
+- name: Garantir chaves SSH autorizadas para o administrador
+  ansible.posix.authorized_key:
+    user: "{{ homelab_auth_user | default('obertobr') }}"
+    key: "{{ homelab_ssh_authorized_keys | join('\n') }}"
+    exclusive: true
+    state: present
+  when: (homelab_ssh_authorized_keys | default([])) | length > 0
