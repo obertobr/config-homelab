@@ -1,0 +1,16 @@
+http:
+  port: 80
+  baseURL: "/"
+  trustProxyHeaders: true
+server:
+  logging:
+    - levels: "info|error|warning"
+  sources:
+    - path: "/srv"
+auth:
+  adminUsername: "{{ homelab_filebrowser_admin_user | default('obertobr') }}"
+  methods:
+    password:
+      enabled: true
+      minLength: 5
+      signup: false

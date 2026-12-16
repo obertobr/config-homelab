@@ -7,6 +7,7 @@ homelab_public_root: hl
 homelab_timezone: America/Sao_Paulo
 homelab_storage_label: homelab-disk
 homelab_docker_dir: /opt/homelab
+homelab_backup_keep_count: 7
 homelab_swapfile_size: 2G
 
 homelab_firewall_ports:
@@ -76,6 +77,9 @@ homelab_nginx_services:
     subdomain: docker
     upstream: http://127.0.0.1:9000
     websocket: true
+  - name: FileBrowser
+    subdomain: files
+    upstream: http://127.0.0.1:8085
 
 homelab_groups:
   - geral

@@ -1,0 +1,60 @@
+---
+- name: Obter UID, GID e grupos do usuário do FileBrowser
+  ansible.builtin.shell: |
+    set -euo pipefail
+    u="{{ homelab_filebrowser_admin_user | default('obertobr') }}"
+    printf '%s\n' "$(id -u "$u")"
+    printf '%s\n' "$(id -g "$u")"
+    id -G "$u" | tr ' ' '\n' | grep -v "^$(id -g "$u")$" | sort -u || true
+  args:
+    executable: /bin/bash
+  register: homelab_filebrowser_identity
+  changed_when: false
+
+- name: Garantir diretório base do FileBrowser
+  ansible.builtin.file:
+    path: "{{ homelab_docker_dir | default('/opt/homelab') }}/filebrowser"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Garantir diretório de dados do FileBrowser
+  ansible.builtin.file:
+    path: "{{ homelab_docker_dir | default('/opt/homelab') }}/filebrowser/data"
+    state: directory
+    owner: "{{ homelab_filebrowser_admin_user | default('obertobr') }}"
+    group: "{{ homelab_filebrowser_admin_user | default('obertobr') }}"
+    mode: "0750"
+
+- name: Configurar config.yaml do FileBrowser
+  ansible.builtin.template:
+    src: config.yaml.j2
+    dest: "{{ homelab_docker_dir | default('/opt/homelab') }}/filebrowser/data/config.yaml"
+    owner: "{{ homelab_filebrowser_admin_user | default('obertobr') }}"
+    group: "{{ homelab_filebrowser_admin_user | default('obertobr') }}"
+    mode: "0640"
+  notify: Reiniciar FileBrowser
+
+- name: Configurar variável de ambiente do FileBrowser
+  ansible.builtin.template:
+    src: env.j2
+    dest: "{{ homelab_docker_dir | default('/opt/homelab') }}/filebrowser/.env"
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+  notify: Reiniciar FileBrowser
+
+- name: Configurar Docker Compose do FileBrowser
+  ansible.builtin.template:
+    src: docker-compose.yml.j2
+    dest: "{{ homelab_docker_dir | default('/opt/homelab') }}/filebrowser/docker-compose.yml"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Garantir que o container do FileBrowser esteja ativo
+  community.docker.docker_compose_v2:
+    project_src: "{{ homelab_docker_dir | default('/opt/homelab') }}/filebrowser"
+    state: present

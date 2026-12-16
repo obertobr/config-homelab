@@ -1,0 +1,6 @@
+---
+- name: Recarregar systemd do backup
+  ansible.builtin.systemd_service:
+    name: homelab-backup.timer
+    daemon_reload: true
+    state: restarted

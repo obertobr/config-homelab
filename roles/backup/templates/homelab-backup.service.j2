@@ -1,0 +1,6 @@
+[Unit]
+Description=Backup homelab service configurations to /mnt/disk/.backups
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/homelab-backup

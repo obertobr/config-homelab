@@ -1,0 +1,37 @@
+---
+- name: Garantir diretório de backups protegido no armazenamento
+  ansible.builtin.file:
+    path: /mnt/disk/.backups
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: Instalar script de backup das configurações
+  ansible.builtin.template:
+    src: homelab-backup.sh.j2
+    dest: /usr/local/bin/homelab-backup
+    owner: root
+    group: root
+    mode: "0750"
+
+- name: Configurar serviço e timer systemd de backup diário
+  ansible.builtin.template:
+    src: "{{ item.src }}"
+    dest: "/etc/systemd/system/{{ item.dest }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - src: homelab-backup.service.j2
+      dest: homelab-backup.service
+    - src: homelab-backup.timer.j2
+      dest: homelab-backup.timer
+  notify: Recarregar systemd do backup
+
+- name: Garantir que o timer de backup diário esteja ativo
+  ansible.builtin.systemd_service:
+    name: homelab-backup.timer
+    daemon_reload: true
+    state: started
+    enabled: true

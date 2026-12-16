@@ -15,7 +15,9 @@
     - homeassistant
     - monitoring
     - portainer
+    - filebrowser
     - mdns
     - nginx
     - cloudflare_tunnel
+    - backup
     - security
