@@ -91,12 +91,20 @@
 - name: Detectar sub-rede local padrão para Subnet Router do Tailscale
   ansible.builtin.shell: |
     set -euo pipefail
-    default_if=$(ip -o -4 route show default | awk '$5 != "tailscale0" {print $5; exit}')
+    default_if=$(ip -o -4 route show default | awk '$5 != "tailscale0" && $5 !~ /^(docker|br-|veth|virbr)/ {print $5; exit}')
+    routes=""
     if [[ -n "$default_if" ]]; then
-      ip -o -4 route show dev "$default_if" proto kernel scope link | awk '$1 ~ /\// {print $1}' | paste -sd, -
+      routes=$(ip -o -4 route show dev "$default_if" scope link | awk '$1 ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+\/[0-9]+$/ && $1 !~ /^169\.254\./ {print $1}' | sort -u | paste -sd, -)
     fi
+    if [[ -z "$routes" ]] && [[ -n "${HL_STATIC_IP:-}" ]]; then
+      routes=$(python3 -c 'import ipaddress, os; print(ipaddress.ip_network(os.environ["HL_STATIC_IP"] + "/" + os.environ.get("HL_STATIC_PREFIX", "24"), strict=False))')
+    fi
+    printf '%s\n' "$routes"
   args:
     executable: /bin/bash
+  environment:
+    HL_STATIC_IP: "{{ homelab_static_ip | default('') }}"
+    HL_STATIC_PREFIX: "{{ homelab_static_prefix | default(24) }}"
   register: homelab_tailscale_detected_routes
   changed_when: false
   when:

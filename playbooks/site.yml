@@ -7,6 +7,8 @@
     - common
     - tuning
     - users
+    - security
+    - tailscale
     - storage
     - samba
     - dlna
@@ -21,6 +23,4 @@
     - mdns
     - nginx
     - cloudflare_tunnel
-    - tailscale
     - backup
-    - security

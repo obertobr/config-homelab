@@ -151,6 +151,26 @@
     - (homelab_nm_active.rc | default(1)) != 0
     - not (homelab_resolv_stat.stat.islnk | default(false))
 
+- name: Parar e desativar serviço dhcpcd caso exista no modo ifupdown
+  ansible.builtin.shell: |
+    set -euo pipefail
+    changed=0
+    for unit in $(systemctl list-unit-files --type=service --no-legend 'dhcpcd*' 2>/dev/null | awk '{print $1}'); do
+      if systemctl is-enabled "$unit" >/dev/null 2>&1 || systemctl is-active "$unit" >/dev/null 2>&1; then
+        systemctl disable --now "$unit" || true
+        changed=1
+      fi
+    done
+    [ "$changed" -eq 1 ] && echo "CHANGED" || echo "NOCHANGE"
+  args:
+    executable: /bin/bash
+  register: homelab_dhcpcd_disable
+  changed_when: "'CHANGED' in homelab_dhcpcd_disable.stdout"
+  when:
+    - (homelab_static_ip | default('')) | length > 0
+    - (homelab_primary_iface | default('')) | length > 0
+    - (homelab_nm_active.rc | default(1)) != 0
+
 - name: Verificar IP atual da interface no modo ifupdown
   ansible.builtin.command:
     cmd: "ip -o -4 addr show dev {{ homelab_primary_iface }}"
@@ -177,4 +197,7 @@
     - (homelab_static_ip | default('')) | length > 0
     - (homelab_primary_iface | default('')) | length > 0
     - (homelab_nm_active.rc | default(1)) != 0
-    - homelab_ifupdown_conf.changed or ((homelab_static_ip ~ '/' ~ (homelab_static_prefix | default(24) | string)) not in (homelab_ifupdown_addrs.stdout | default('')))
+    - >-
+      homelab_ifupdown_conf.changed
+      or ((homelab_static_ip ~ '/' ~ (homelab_static_prefix | default(24) | string)) not in (homelab_ifupdown_addrs.stdout | default('')))
+      or (' dynamic ' in (homelab_ifupdown_addrs.stdout | default('')))
