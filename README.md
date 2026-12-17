@@ -27,6 +27,7 @@ Quando quero atualizar alguma configuração depois, edito no Git, dou `git pull
 - **Samba**: compartilhamentos `geral`, `canal`, `midia` e pastas pessoais em `/mnt/disk`, com `obertobr` tendo acesso às pastas de todos e os demais isolados entre si.
 - **MiniDLNA**: compartilha `/mnt/disk/midia` na rede local usando o usuário `media` (somente leitura).
 - **Jellyfin**: rodando em Docker usando `/mnt/disk/midia` com monitoramento automático de novos arquivos.
+- **Echo Tunes**: skill privada da Alexa e Web Player do YouTube Music em Docker (`8080` público para `/alexa` e `/stream/`, `8081` privado para o player).
 
 **Arquivos, automação e Docker**
 - **FileBrowser Quantum**: acesso web aos arquivos em `/mnt/disk`, preso em `127.0.0.1:8085` atrás do Nginx.
@@ -54,6 +55,7 @@ Os serviços expostos no domínio público passam pelo **Tinyauth** em `hl.obert
 
 Exceções propositais:
 - **Home Assistant** (`home-hl`): fica fora do Tinyauth para o app do celular funcionar direto.
+- **Echo Tunes** (`music-hl`): apenas as rotas `/alexa`, `/stream/` e `/healthz` ficam sem Tinyauth para a Alexa e o áudio funcionarem; o player (`/`) segue protegido por login.
 - **Cockpit** (`cockpit-hl`): continua usando a autenticação própria do Linux depois do Tinyauth.
 - **Na rede local** (`http://homelab.local/`): o portal também usa login único do `homelab-admin` com SSO automático para `files.local`, `painel.local`, `docker.local`, `cockpit.local` e `logs.local` (além do painel `/usuarios/`), deixando apenas **Jellyfin** (`jellyfin.local`) e **Home Assistant** (`home.local`) sem essa camada localmente para os aplicativos de TV/celular conectarem direto.
 

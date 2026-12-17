@@ -18,6 +18,7 @@
     - monitoring
     - portainer
     - filebrowser
+    - echo_tunes
     - auth
     - useradmin
     - mdns

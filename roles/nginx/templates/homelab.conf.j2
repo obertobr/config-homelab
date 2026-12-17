@@ -423,6 +423,23 @@ server {
     }
 {% endif %}
 
+{% for route in svc.public_unauthenticated_locations | default([]) %}
+    location {{ route.match }} {
+        proxy_pass {{ route.upstream }};
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $homelab_forwarded_proto;
+{% if not (route.buffering | default(true)) %}
+        proxy_buffering off;
+{% endif %}
+{% if route.read_timeout is defined %}
+        proxy_read_timeout {{ route.read_timeout }};
+{% endif %}
+    }
+
+{% endfor %}
 {% if (svc.sso_mode | default('')) == 'portainer' and (svc.auth | default(false)) %}
     location = / {
         auth_request /_tinyauth;

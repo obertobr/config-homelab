@@ -1,0 +1,72 @@
+---
+- name: Garantir diretório base do echo-tunes
+  ansible.builtin.file:
+    path: "{{ homelab_docker_dir | default('/opt/homelab') }}/echo-tunes"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Garantir diretório de dados do echo-tunes
+  ansible.builtin.file:
+    path: "{{ homelab_docker_dir | default('/opt/homelab') }}/echo-tunes/data"
+    state: directory
+    owner: "10001"
+    group: root
+    mode: "0750"
+
+- name: Copiar modelo de interação em português para referência no servidor
+  ansible.builtin.copy:
+    src: pt-BR.json
+    dest: "{{ homelab_docker_dir | default('/opt/homelab') }}/echo-tunes/pt-BR.json"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Configurar variáveis de ambiente do echo-tunes
+  ansible.builtin.template:
+    src: env.j2
+    dest: "{{ homelab_docker_dir | default('/opt/homelab') }}/echo-tunes/.env"
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+  notify: Reiniciar echo-tunes
+
+- name: Configurar Docker Compose do echo-tunes
+  ansible.builtin.template:
+    src: docker-compose.yml.j2
+    dest: "{{ homelab_docker_dir | default('/opt/homelab') }}/echo-tunes/docker-compose.yml"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Garantir que o container do echo-tunes esteja ativo
+  community.docker.docker_compose_v2:
+    project_src: "{{ homelab_docker_dir | default('/opt/homelab') }}/echo-tunes"
+    state: present
+
+- name: Aplicar reinicialização pendente do echo-tunes
+  ansible.builtin.meta: flush_handlers
+
+- name: Aguardar endpoint público interno do echo-tunes responder
+  ansible.builtin.uri:
+    url: http://127.0.0.1:8080/healthz
+    status_code: [200]
+  register: homelab_echo_tunes_health
+  until: homelab_echo_tunes_health.status == 200
+  retries: 20
+  delay: 2
+  changed_when: false
+
+- name: Aguardar dashboard privado do echo-tunes responder
+  ansible.builtin.uri:
+    url: http://127.0.0.1:8081/manifest.webmanifest
+    headers:
+      Host: "{{ echo_tunes_dashboard_hosts | default(['music.local']) | first }}"
+    status_code: [200]
+  register: homelab_echo_tunes_dash_health
+  until: homelab_echo_tunes_dash_health.status == 200
+  retries: 20
+  delay: 2
+  changed_when: false

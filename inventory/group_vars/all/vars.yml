@@ -85,6 +85,20 @@ homelab_beszel_smtp_username: "{{ homelab_beszel_email }}"
 homelab_beszel_smtp_sender_name: "Homelab Beszel"
 homelab_beszel_smtp_sender_address: "{{ homelab_beszel_email }}"
 
+echo_tunes_image_tag: "0.6.2"
+echo_tunes_public_subdomain: music
+echo_tunes_public_host: "{{ echo_tunes_public_subdomain }}{{ homelab_public_suffix | default('') }}.{{ homelab_public_domain }}"
+echo_tunes_skill_ids: "amzn1.ask.skill.xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
+echo_tunes_location: BR
+echo_tunes_language: pt
+echo_tunes_history_days: 30
+echo_tunes_dashboard_session_days: 180
+echo_tunes_dashboard_password: "{{ samba_passwords[homelab_auth_user | default('obertobr')] | default('') }}"
+echo_tunes_dashboard_hosts:
+  - "{{ echo_tunes_public_subdomain }}.local"
+  - "{{ echo_tunes_public_subdomain }}.{{ homelab_domain }}"
+  - "{{ echo_tunes_public_host }}"
+
 homelab_nginx_services:
   - name: Jellyfin
     subdomain: jellyfin
@@ -129,6 +143,23 @@ homelab_nginx_services:
     auth: true
     proxy_auth: true
     local_only: true
+  - name: Echo Tunes
+    subdomain: music
+    upstream: http://127.0.0.1:8081
+    description: Player do YouTube Music na web e skill privada da Alexa
+    auth: true
+    local_only: true
+    buffering: false
+    public_unauthenticated_locations:
+      - match: "= /alexa"
+        upstream: http://127.0.0.1:8080
+        buffering: false
+      - match: "= /healthz"
+        upstream: http://127.0.0.1:8080
+      - match: "^~ /stream/"
+        upstream: http://127.0.0.1:8080
+        buffering: false
+        read_timeout: 1h
 
 homelab_groups:
   - geral

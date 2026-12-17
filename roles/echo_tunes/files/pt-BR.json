@@ -1,0 +1,342 @@
+{
+  "interactionModel": {
+    "languageModel": {
+      "invocationName": "minhas músicas",
+      "intents": [
+        {
+          "name": "PlayIntent",
+          "slots": [
+            {
+              "name": "query",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "toca {query}",
+            "tocar {query}",
+            "toca a música {query}",
+            "tocar a música {query}",
+            "toca músicas de {query}",
+            "tocar músicas de {query}",
+            "coloca {query}",
+            "colocar {query}",
+            "quero ouvir {query}",
+            "quero escutar {query}",
+            "ouvir {query}",
+            "escutar {query}",
+            "pode tocar {query}",
+            "começa a tocar {query}"
+          ]
+        },
+        {
+          "name": "PlayRadioIntent",
+          "slots": [
+            {
+              "name": "query",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "toca rádio de {query}",
+            "tocar rádio de {query}",
+            "inicia rádio de {query}",
+            "iniciar uma rádio de {query}",
+            "toca músicas parecidas com {query}",
+            "toca algo parecido com {query}",
+            "rádio de {query}",
+            "rádio para {query}"
+          ]
+        },
+        {
+          "name": "PlayYouTubeIntent",
+          "slots": [
+            {
+              "name": "query",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "toca {query} no youtube",
+            "tocar {query} no youtube",
+            "toca {query} do youtube",
+            "coloca {query} no youtube",
+            "colocar {query} no youtube",
+            "coloca {query} do youtube",
+            "toca o vídeo do youtube {query}",
+            "toca o vídeo {query}",
+            "procura no youtube {query}",
+            "busca {query} no youtube",
+            "youtube {query}",
+            "quero ouvir {query} no youtube",
+            "ouvir {query} no youtube"
+          ]
+        },
+        {
+          "name": "PlayLikedIntent",
+          "slots": [],
+          "samples": [
+            "toca minhas músicas curtidas",
+            "tocar minhas músicas curtidas",
+            "toca minhas curtidas",
+            "toca as músicas que eu curti",
+            "toca minhas favoritas",
+            "toca minhas músicas favoritas",
+            "toca minhas músicas"
+          ]
+        },
+        {
+          "name": "PlayPlaylistIntent",
+          "slots": [
+            {
+              "name": "playlist",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "toca minha playlist {playlist}",
+            "tocar minha playlist {playlist}",
+            "toca a playlist {playlist}",
+            "tocar a playlist {playlist}",
+            "toca playlist {playlist}",
+            "toca minha lista {playlist}"
+          ]
+        },
+        {
+          "name": "PlayMixIntent",
+          "slots": [
+            {
+              "name": "mix",
+              "type": "MixName"
+            }
+          ],
+          "samples": [
+            "toca meu {mix}",
+            "tocar meu {mix}",
+            "toca o {mix}",
+            "inicia meu {mix}",
+            "toca meu mix"
+          ]
+        },
+        {
+          "name": "SongNameIntent",
+          "slots": [
+            {
+              "name": "song",
+              "type": "SongName"
+            }
+          ],
+          "samples": [
+            "{song}",
+            "a música {song}",
+            "que tal {song}"
+          ]
+        },
+        {
+          "name": "LikeIntent",
+          "slots": [],
+          "samples": [
+            "curtir essa música",
+            "curte essa música",
+            "gostei dessa música",
+            "eu amo essa música",
+            "joinha",
+            "adiciona nas minhas curtidas",
+            "salva essa música",
+            "curtir isso"
+          ]
+        },
+        {
+          "name": "WhatsPlayingIntent",
+          "slots": [],
+          "samples": [
+            "o que está tocando",
+            "que música é essa",
+            "qual é essa música",
+            "qual o nome dessa música",
+            "quem canta essa música",
+            "quem está cantando",
+            "quem é esse",
+            "o que eu estou ouvindo"
+          ]
+        },
+        {
+          "name": "ClearQueueIntent",
+          "slots": [],
+          "samples": [
+            "limpa",
+            "limpar",
+            "limpa a fila",
+            "limpar a fila",
+            "limpar minha fila",
+            "limpa a playlist",
+            "limpar tudo",
+            "para e limpa",
+            "parar e limpar a fila",
+            "esvaziar a fila",
+            "parar tudo"
+          ]
+        },
+        {
+          "name": "AMAZON.CancelIntent",
+          "samples": []
+        },
+        {
+          "name": "AMAZON.HelpIntent",
+          "samples": []
+        },
+        {
+          "name": "AMAZON.StopIntent",
+          "samples": []
+        },
+        {
+          "name": "AMAZON.NavigateHomeIntent",
+          "samples": []
+        },
+        {
+          "name": "AMAZON.FallbackIntent",
+          "samples": []
+        },
+        {
+          "name": "AMAZON.PauseIntent",
+          "samples": []
+        },
+        {
+          "name": "AMAZON.ResumeIntent",
+          "samples": []
+        },
+        {
+          "name": "AMAZON.NextIntent",
+          "samples": []
+        },
+        {
+          "name": "AMAZON.PreviousIntent",
+          "samples": []
+        },
+        {
+          "name": "AMAZON.StartOverIntent",
+          "samples": []
+        },
+        {
+          "name": "AMAZON.RepeatIntent",
+          "samples": []
+        },
+        {
+          "name": "AMAZON.ShuffleOnIntent",
+          "samples": []
+        },
+        {
+          "name": "AMAZON.ShuffleOffIntent",
+          "samples": []
+        },
+        {
+          "name": "AMAZON.LoopOnIntent",
+          "samples": []
+        },
+        {
+          "name": "AMAZON.LoopOffIntent",
+          "samples": []
+        }
+      ],
+      "types": [
+        {
+          "name": "SongName",
+          "values": [
+            { "name": { "value": "evidências" } },
+            { "name": { "value": "tempo perdido" } },
+            { "name": { "value": "pais e filhos" } },
+            { "name": { "value": "garota de ipanema" } },
+            { "name": { "value": "anna julia" } },
+            { "name": { "value": "aquarela" } },
+            { "name": { "value": "cheia de manias" } },
+            { "name": { "value": "bohemian rhapsody" } },
+            { "name": { "value": "blinding lights" } },
+            { "name": { "value": "shape of you" } },
+            { "name": { "value": "hotel california" } },
+            { "name": { "value": "imagine" } },
+            { "name": { "value": "billie jean" } },
+            { "name": { "value": "wonderwall" } },
+            { "name": { "value": "yellow" } },
+            { "name": { "value": "fix you" } },
+            { "name": { "value": "numb" } },
+            { "name": { "value": "in the end" } },
+            { "name": { "value": "believer" } },
+            { "name": { "value": "uptown funk" } },
+            { "name": { "value": "all of me" } },
+            { "name": { "value": "shallow" } },
+            { "name": { "value": "faded" } }
+          ]
+        },
+        {
+          "name": "MixName",
+          "values": [
+            {
+              "name": {
+                "value": "supermix",
+                "synonyms": [
+                  "super mix",
+                  "meu supermix"
+                ]
+              }
+            },
+            {
+              "name": {
+                "value": "discover mix",
+                "synonyms": [
+                  "descobertas",
+                  "mix descobertas",
+                  "mix de descobertas"
+                ]
+              }
+            },
+            {
+              "name": {
+                "value": "new release mix",
+                "synonyms": [
+                  "lançamentos",
+                  "novos lançamentos",
+                  "mix de lançamentos"
+                ]
+              }
+            },
+            {
+              "name": {
+                "value": "replay mix",
+                "synonyms": [
+                  "replay",
+                  "mix replay"
+                ]
+              }
+            },
+            {
+              "name": {
+                "value": "mix 1",
+                "synonyms": [
+                  "meu mix 1",
+                  "primeiro mix"
+                ]
+              }
+            },
+            {
+              "name": {
+                "value": "mix 2",
+                "synonyms": [
+                  "meu mix 2",
+                  "segundo mix"
+                ]
+              }
+            },
+            {
+              "name": {
+                "value": "mix 3",
+                "synonyms": [
+                  "meu mix 3",
+                  "terceiro mix"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

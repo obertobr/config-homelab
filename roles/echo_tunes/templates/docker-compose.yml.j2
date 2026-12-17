@@ -1,0 +1,27 @@
+services:
+  echo-tunes:
+    image: ghcr.io/denzilrdz/echo-tunes:{{ echo_tunes_image_tag | default('0.6.2') }}
+    container_name: echo-tunes
+    restart: unless-stopped
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 512m
+    pids_limit: 256
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    ports:
+      - "127.0.0.1:8080:8080"
+      - "127.0.0.1:8081:8081"
+    volumes:
+      - ./data:/data
+    env_file:
+      - .env
