@@ -1,11 +1,16 @@
 ---
-- name: Aumentar limite de watches do inotify para monitoramento de mídia
+- name: Aumentar limites do inotify para monitoramento de mídia
   ansible.posix.sysctl:
-    name: fs.inotify.max_user_watches
-    value: "524288"
+    name: "{{ item.name }}"
+    value: "{{ item.value }}"
     sysctl_file: /etc/sysctl.d/99-homelab-inotify.conf
     state: present
     reload: true
+  loop:
+    - name: fs.inotify.max_user_watches
+      value: "524288"
+    - name: fs.inotify.max_user_instances
+      value: "512"
 
 - name: Obter UID do usuário media
   ansible.builtin.command:
