@@ -136,7 +136,7 @@ server {
 server {
     listen 80;
     listen [::]:80;
-    server_name logs.{{ homelab_domain }};
+    server_name logs.local logs.{{ homelab_domain }};
 
     root /var/www/goaccess;
     index index.html;
@@ -191,7 +191,7 @@ server {
 server {
     listen 80;
     listen [::]:80;
-    server_name {{ svc.subdomain }}.{{ homelab_domain }};
+    server_name {{ svc.subdomain }}.local {{ svc.subdomain }}.{{ homelab_domain }};
 
     client_max_body_size 0;
 

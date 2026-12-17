@@ -40,7 +40,7 @@
 {% for svc in homelab_nginx_services %}
       <li>
         <a class="card"
-           href="http://{{ svc.subdomain }}.{{ homelab_domain }}"
+           href="http://{{ svc.subdomain }}.local"
            data-port="{{ svc.upstream.split(':')[-1] }}"
            data-subdomain="{{ svc.subdomain }}"
            data-auth="{{ 'true' if svc.auth | default(false) else 'false' }}"
@@ -49,7 +49,7 @@
 {% if svc.description is defined %}
           <p class="svc-desc">{{ svc.description }}</p>
 {% endif %}
-          <small class="svc-url">http://{{ svc.subdomain }}.{{ homelab_domain }}</small>
+          <small class="svc-url">http://{{ svc.subdomain }}.local</small>
         </a>
       </li>
 {% endfor %}

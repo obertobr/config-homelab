@@ -3,9 +3,9 @@ set -euo pipefail
 
 ALIASES=(
 {% for svc in homelab_nginx_services %}
-  "{{ svc.subdomain }}.{{ homelab_domain }}"
+  "{{ svc.subdomain }}.local"
 {% endfor %}
-  "logs.{{ homelab_domain }}"
+  "logs.local"
 )
 
 get_lan_ip() {
@@ -44,4 +44,15 @@ for alias in "${ALIASES[@]}"; do
   PIDS+=("$!")
 done
 
-wait -n "${PIDS[@]}"
+while true; do
+  sleep 15
+  for pid in "${PIDS[@]}"; do
+    if ! kill -0 "$pid" 2>/dev/null; then
+      exit 1
+    fi
+  done
+  CUR_IP="$(get_lan_ip)"
+  if [[ -n "$CUR_IP" && "$CUR_IP" != "$LAN_IP" ]]; then
+    exit 0
+  fi
+done

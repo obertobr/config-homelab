@@ -20,6 +20,8 @@
     regexp: '^127\.0\.1\.2\s+'
     line: >-
       127.0.1.2
+      {{ homelab_nginx_services | map(attribute='subdomain') | map('regex_replace', '$', '.local') | join(' ') }}
+      logs.local
       {{ homelab_nginx_services | map(attribute='subdomain') | map('regex_replace', '$', '.' + homelab_domain) | join(' ') }}
       logs.{{ homelab_domain }}
 

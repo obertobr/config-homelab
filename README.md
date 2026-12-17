@@ -39,7 +39,7 @@ Quando quero atualizar alguma configuração depois, edito no Git, dou `git pull
 - **GoAccess**: relatório web dos acessos do Nginx disponível em `/logs/`.
 
 **Rede e acesso remoto**
-- **Nginx + Avahi (mDNS)**: proxy reverso para os subdomínios locais (`*.homelab.local`) e para os subdomínios públicos (`hl.obertobr.space` e `*-hl.obertobr.space`).
+- **Nginx + Avahi (mDNS)**: proxy reverso para os domínios locais (`*.local`, ex.: `jellyfin.local`, `files.local`, `painel.local`) e para os subdomínios públicos (`hl.obertobr.space` e `*-hl.obertobr.space`).
 - **Cloudflare Tunnel**: expõe o painel e os serviços web externos sem abrir portas no roteador.
 - **Tailscale**: acesso privado para SSH/SMB/serviços internos, Subnet Router para alcançar dispositivos da rede local (como Moonlight) e Exit Node.
 
@@ -55,6 +55,6 @@ Os serviços expostos no domínio público passam pelo **Tinyauth** em `hl.obert
 Exceções propositais:
 - **Home Assistant** (`home-hl`): fica fora do Tinyauth para o app do celular funcionar direto.
 - **Cockpit** (`cockpit-hl`): continua usando a autenticação própria do Linux depois do Tinyauth.
-- **FileBrowser na rede local** (`files.homelab.local`): usa uma tela de login local do próprio `homelab-admin` validando os mesmos usuários do Tinyauth.
+- **FileBrowser na rede local** (`files.local`): usa uma tela de login local do próprio `homelab-admin` validando os mesmos usuários do Tinyauth.
 
 Em `https://hl.obertobr.space/usuarios/` (restrito ao usuário `obertobr`) dá para criar, editar ou remover usuários extras sem mexer no Git (eles ficam salvos em `/etc/homelab/extra_users.json`), além de ajustar os serviços permitidos para os usuários padrão (`pai` e `amigos`). O botão sincroniza Linux, Samba, Tinyauth e as permissões de pasta no FileBrowser; quando uma conta é removida, a pasta pessoal só é apagada automaticamente se estiver vazia — se tiver arquivos, aparece listada na página para exclusão manual.
