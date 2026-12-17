@@ -88,7 +88,7 @@ homelab_beszel_smtp_sender_address: "{{ homelab_beszel_email }}"
 echo_tunes_image_tag: "0.6.2"
 echo_tunes_public_subdomain: music
 echo_tunes_public_host: "{{ echo_tunes_public_subdomain }}{{ homelab_public_suffix | default('') }}.{{ homelab_public_domain }}"
-echo_tunes_skill_ids: "amzn1.ask.skill.xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
+echo_tunes_skill_ids: "amzn1.ask.skill.93a47f99-0224-4cab-a1d0-829e617366fd"
 echo_tunes_location: BR
 echo_tunes_language: pt
 echo_tunes_history_days: 30
