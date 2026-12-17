@@ -1,6 +1,9 @@
 services:
   echo-tunes:
-    image: ghcr.io/denzilrdz/echo-tunes:{{ echo_tunes_image_tag | default('0.6.2') }}
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: homelab/echo-tunes:{{ echo_tunes_image_tag | default('0.6.2') }}-ptbr
     container_name: echo-tunes
     restart: unless-stopped
     init: true

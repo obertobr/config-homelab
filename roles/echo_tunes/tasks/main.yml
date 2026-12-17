@@ -23,6 +23,22 @@
     group: root
     mode: "0644"
 
+- name: Copiar patch de tradução pt-BR do echo-tunes
+  ansible.builtin.copy:
+    src: patch_ptbr.py
+    dest: "{{ homelab_docker_dir | default('/opt/homelab') }}/echo-tunes/patch_ptbr.py"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Configurar Dockerfile pt-BR do echo-tunes
+  ansible.builtin.template:
+    src: Dockerfile.j2
+    dest: "{{ homelab_docker_dir | default('/opt/homelab') }}/echo-tunes/Dockerfile"
+    owner: root
+    group: root
+    mode: "0644"
+
 - name: Configurar variáveis de ambiente do echo-tunes
   ansible.builtin.template:
     src: env.j2
@@ -44,6 +60,7 @@
 - name: Garantir que o container do echo-tunes esteja ativo
   community.docker.docker_compose_v2:
     project_src: "{{ homelab_docker_dir | default('/opt/homelab') }}/echo-tunes"
+    build: always
     state: present
 
 - name: Aplicar reinicialização pendente do echo-tunes

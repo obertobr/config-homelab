@@ -1,0 +1,8 @@
+FROM ghcr.io/denzilrdz/echo-tunes:{{ echo_tunes_image_tag | default('0.6.2') }}
+
+USER root
+COPY patch_ptbr.py /tmp/patch_ptbr.py
+RUN python /tmp/patch_ptbr.py \
+    && rm -f /tmp/patch_ptbr.py \
+    && python -m compileall -q /app/.venv/lib/python3.15/site-packages/echo_tunes
+USER echotunes
