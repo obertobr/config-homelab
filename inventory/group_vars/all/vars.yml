@@ -91,6 +91,7 @@ homelab_nginx_services:
     upstream: http://127.0.0.1:8096
     description: Streaming de filmes, séries e músicas
     auth: true
+    local_auth: false
     sso_mode: jellyfin
     websocket: true
     buffering: false

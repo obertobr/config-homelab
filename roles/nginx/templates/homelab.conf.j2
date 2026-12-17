@@ -6,13 +6,83 @@ server {
     root /var/www/homelab;
     index index.html;
 
+    location = /_local_auth {
+        internal;
+        proxy_pass http://127.0.0.1:8095/internal/auth/local;
+        proxy_pass_request_body off;
+        proxy_set_header Content-Length "";
+        proxy_set_header X-Homelab-Service $homelab_svc;
+    }
+
+    location @local_login {
+        return 302 /_local_auth/login?redirect_uri=$request_uri;
+    }
+
+    location @homelab_forbidden {
+        default_type text/html;
+        return 403 '<!doctype html><html lang="pt-BR"><meta charset="utf-8"><body style="font-family:system-ui;background:#111827;color:#f3f4f6;padding:3rem;text-align:center"><h2>Sem permissão</h2><p>Sua conta não tem acesso a este serviço.</p><p><a href="/" style="color:#60a5fa">Voltar ao painel</a> | <a href="/_local_auth/logout" style="color:#9ca3af">Sair</a></p></body></html>';
+    }
+
+    location ^~ /_local_auth/ {
+        proxy_pass http://127.0.0.1:8095;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $homelab_forwarded_proto;
+    }
+
+    location = /logout {
+        return 302 /_local_auth/logout;
+    }
+
+    location = /favicon.svg {
+        try_files /favicon.svg =404;
+    }
+
+    location = /_homelab/me {
+        set $homelab_svc "portal";
+        auth_request /_local_auth;
+        auth_request_set $local_user $upstream_http_remote_user;
+        error_page 401 = @local_login;
+        error_page 403 = @homelab_forbidden;
+
+        proxy_pass http://127.0.0.1:8095/portal/me;
+        proxy_set_header X-Tinyauth-User $local_user;
+    }
+
+    location = /usuarios {
+        return 301 /usuarios/;
+    }
+
+    location ^~ /usuarios/ {
+        set $homelab_svc "usuarios";
+        auth_request /_local_auth;
+        auth_request_set $local_user $upstream_http_remote_user;
+        error_page 401 = @local_login;
+        error_page 403 = @homelab_forbidden;
+
+        proxy_pass http://127.0.0.1:8095;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Tinyauth-User $local_user;
+    }
+
     location /logs/ {
+        set $homelab_svc "logs";
+        auth_request /_local_auth;
+        error_page 401 = @local_login;
+        error_page 403 = @homelab_forbidden;
+
         alias /var/www/goaccess/;
         index index.html;
         try_files $uri $uri/ =404;
     }
 
     location / {
+        set $homelab_svc "portal";
+        auth_request /_local_auth;
+        error_page 401 = @local_login;
+        error_page 403 = @homelab_forbidden;
+
         try_files $uri $uri/ =404;
     }
 }
@@ -141,7 +211,39 @@ server {
     root /var/www/goaccess;
     index index.html;
 
+    location = /_local_auth {
+        internal;
+        proxy_pass http://127.0.0.1:8095/internal/auth/local;
+        proxy_pass_request_body off;
+        proxy_set_header Content-Length "";
+        proxy_set_header X-Homelab-Service "logs";
+    }
+
+    location @local_login {
+        if ($http_host ~* "\.local$") {
+            return 302 http://{{ homelab_domain }}/_local_auth/bridge?target=http://$http_host$request_uri;
+        }
+        return 302 /_local_auth/login?redirect_uri=$request_uri;
+    }
+
+    location @homelab_forbidden {
+        default_type text/html;
+        return 403 '<!doctype html><html lang="pt-BR"><meta charset="utf-8"><body style="font-family:system-ui;background:#111827;color:#f3f4f6;padding:3rem;text-align:center"><h2>Sem permissão</h2><p>Sua conta não tem acesso a este serviço.</p><p><a href="http://{{ homelab_domain }}/" style="color:#60a5fa">Voltar ao painel</a> | <a href="/_local_auth/logout" style="color:#9ca3af">Sair</a></p></body></html>';
+    }
+
+    location ^~ /_local_auth/ {
+        proxy_pass http://127.0.0.1:8095;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $homelab_forwarded_proto;
+    }
+
     location / {
+        auth_request /_local_auth;
+        error_page 401 = @local_login;
+        error_page 403 = @homelab_forbidden;
+
         try_files $uri $uri/ =404;
     }
 }
@@ -188,6 +290,7 @@ server {
 {% endif %}
 
 {% for svc in homelab_nginx_services %}
+{% set local_auth_enabled = (svc.auth | default(false)) and (svc.local_auth | default(true)) %}
 server {
     listen 80;
     listen [::]:80;
@@ -195,16 +298,25 @@ server {
 
     client_max_body_size 0;
 
-{% if svc.proxy_auth | default(false) %}
+{% if local_auth_enabled %}
     location = /_local_auth {
         internal;
         proxy_pass http://127.0.0.1:8095/internal/auth/local;
         proxy_pass_request_body off;
         proxy_set_header Content-Length "";
+        proxy_set_header X-Homelab-Service "{{ svc.subdomain }}";
     }
 
     location @local_login {
+        if ($http_host ~* "\.local$") {
+            return 302 http://{{ homelab_domain }}/_local_auth/bridge?target=http://$http_host$request_uri;
+        }
         return 302 /_local_auth/login?redirect_uri=$request_uri;
+    }
+
+    location @homelab_forbidden {
+        default_type text/html;
+        return 403 '<!doctype html><html lang="pt-BR"><meta charset="utf-8"><body style="font-family:system-ui;background:#111827;color:#f3f4f6;padding:3rem;text-align:center"><h2>Sem permissão</h2><p>Sua conta não tem acesso a este serviço.</p><p><a href="http://{{ homelab_domain }}/" style="color:#60a5fa">Voltar ao painel</a> | <a href="/_local_auth/logout" style="color:#9ca3af">Sair</a></p></body></html>';
     }
 
     location ^~ /_local_auth/ {
@@ -212,19 +324,34 @@ server {
         proxy_set_header Host $http_host;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $homelab_forwarded_proto;
     }
 
     location = /homelab-logout {
         return 302 /_local_auth/logout;
     }
+
+{% if (svc.sso_mode | default('')) == 'portainer' %}
+    location = / {
+        auth_request /_local_auth;
+        error_page 401 = @local_login;
+        error_page 403 = @homelab_forbidden;
+
+        proxy_pass http://127.0.0.1:8095/sso/portainer/entry;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-Proto $homelab_forwarded_proto;
+    }
+{% endif %}
 {% endif %}
 
     location / {
-{% if svc.proxy_auth | default(false) %}
+{% if local_auth_enabled %}
         auth_request /_local_auth;
         auth_request_set $local_user $upstream_http_remote_user;
         auth_request_set $local_groups $upstream_http_x_homelab_groups;
+        auth_request_set $local_beszel_email $upstream_http_x_homelab_beszel_email;
         error_page 401 = @local_login;
+        error_page 403 = @homelab_forbidden;
 {% endif %}
 
         proxy_pass {{ svc.upstream }};
@@ -233,15 +360,21 @@ server {
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $homelab_forwarded_proto;
-{% if svc.proxy_auth | default(false) %}
+{% if local_auth_enabled and (svc.proxy_auth | default(false)) %}
         proxy_set_header Authorization "";
         proxy_set_header X-Forwarded-User $local_user;
         proxy_set_header X-Forwarded-Groups $local_groups;
+{% elif local_auth_enabled %}
+        proxy_set_header X-Forwarded-User "{{ homelab_auth_user | default('obertobr') }}";
 {% else %}
         proxy_set_header X-Forwarded-User "";
 {% endif %}
 {% if svc.proxy_email_header is defined %}
+{% if local_auth_enabled %}
+        proxy_set_header {{ svc.proxy_email_header }} $local_beszel_email;
+{% else %}
         proxy_set_header {{ svc.proxy_email_header }} "";
+{% endif %}
 {% endif %}
 {% if svc.websocket | default(false) %}
         proxy_set_header Upgrade $http_upgrade;
@@ -299,6 +432,7 @@ server {
 
         proxy_pass http://127.0.0.1:8095/sso/portainer/entry;
         proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-Proto $homelab_forwarded_proto;
     }
 {% elif (svc.sso_mode | default('')) == 'jellyfin' and (svc.auth | default(false)) %}
     location = / {

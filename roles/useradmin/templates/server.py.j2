@@ -27,6 +27,8 @@ SYNC_BIN = "/usr/local/sbin/homelab-sync-users"
 BASE_DIR = "{{ homelab_docker_dir | default('/opt/homelab') }}/useradmin"
 LOCAL_COOKIE_NAME = "homelab_local_session"
 LOCAL_COOKIE_TTL = 7 * 24 * 3600
+BRIDGE_TOKEN_TTL = 30
+LOCAL_PORTAL_HOST = "{{ homelab_domain | default('homelab.local') }}"
 USERNAME_RE = re.compile(r"^[a-z][a-z0-9_-]{1,30}$")
 RESERVED_USERS = {
     "root", "daemon", "bin", "sys", "sync", "games", "man", "lp", "mail",
@@ -185,6 +187,55 @@ def safe_redirect_target(raw_target):
     return raw_target
 
 
+def is_allowed_bridge_target(target_url):
+    try:
+        parsed = urllib.parse.urlparse(target_url)
+    except Exception:
+        return None
+    if parsed.scheme != "http" or not parsed.netloc:
+        return None
+    host = (parsed.hostname or "").lower()
+    if not host:
+        return None
+    managed, _, _ = get_merged_users()
+    allowed_hosts = {LOCAL_PORTAL_HOST.lower(), "logs.local", "logs." + LOCAL_PORTAL_HOST.lower()}
+    for svc in managed.get("services", []):
+        allowed_hosts.add(f"{svc}.local")
+        allowed_hosts.add(f"{svc}.{LOCAL_PORTAL_HOST.lower()}")
+    if host not in allowed_hosts:
+        return None
+    return parsed
+
+
+def make_bridge_token(username, target_host):
+    exp = int(time.time()) + BRIDGE_TOKEN_TTL
+    payload = f"{username}:{target_host.lower()}:{exp}".encode("utf-8")
+    sig = hmac.new(load_secret(), payload, hashlib.sha256).hexdigest()
+    return base64.urlsafe_b64encode(f"{username}:{target_host.lower()}:{exp}:{sig}".encode("utf-8")).decode("ascii")
+
+
+def parse_bridge_token(token, expected_host):
+    if not token or not expected_host:
+        return None
+    try:
+        decoded = base64.urlsafe_b64decode(token.encode("ascii")).decode("utf-8")
+        username, target_host, exp_str, sig = decoded.split(":", 3)
+        if target_host.lower() != expected_host.lower():
+            return None
+        if int(exp_str) < int(time.time()):
+            return None
+        expected = hmac.new(
+            load_secret(),
+            f"{username}:{target_host.lower()}:{exp_str}".encode("utf-8"),
+            hashlib.sha256,
+        ).hexdigest()
+        if hmac.compare_digest(sig, expected):
+            return username
+    except Exception:
+        return None
+    return None
+
+
 def save_extra_and_sync(extra_users, managed_services=None, run_sync=True):
     if managed_services is None:
         managed_services = load_json(EXTRA_PATH, {}).get("managed_services", {})
@@ -242,7 +293,7 @@ class AdminHandler(BaseHTTPRequestHandler):
 
     def require_admin(self):
         managed, _, users_map = get_merged_users()
-        user = self.headers.get("X-Tinyauth-User", "").strip()
+        user = (self.headers.get("X-Tinyauth-User") or self.headers.get("X-Local-User") or "").strip()
         if not user or user != managed.get("admin_user", "obertobr") or user not in users_map:
             self.send_json(403, {"error": "Acesso restrito ao administrador"})
             return None
@@ -313,9 +364,10 @@ class AdminHandler(BaseHTTPRequestHandler):
             self.end_headers()
             return
 
-        _, _, users_map = get_merged_users()
+        service = (self.headers.get("X-Homelab-Service") or "files").strip()
+        managed, _, users_map = get_merged_users()
         user_info = users_map.get(user)
-        if not is_service_allowed(user_info, "files"):
+        if not is_service_allowed(user_info, service):
             self.send_response(403)
             self.send_header("Content-Length", "0")
             self.end_headers()
@@ -324,6 +376,10 @@ class AdminHandler(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Remote-User", user)
         self.send_header("X-Homelab-Groups", user_groups_header(user_info))
+        if is_service_allowed(user_info, "painel"):
+            self.send_header("X-Homelab-Beszel-Email", managed.get("beszel_email", "obertobr@homelab.local"))
+        else:
+            self.send_header("X-Homelab-Beszel-Email", "")
         self.send_header("Content-Length", "0")
         self.end_headers()
 
@@ -392,7 +448,9 @@ class AdminHandler(BaseHTTPRequestHandler):
                 if resp.status == 200:
                     jwt_tok = json.loads(raw.decode("utf-8")).get("jwt", "")
                     if jwt_tok:
-                        set_cookie_hdr = f"portainer_api_key={jwt_tok}; Path=/; HttpOnly; SameSite=Lax; Secure"
+                        is_https = self.headers.get("X-Forwarded-Proto", "").lower() == "https"
+                        secure_attr = "; Secure" if is_https else ""
+                        set_cookie_hdr = f"portainer_api_key={jwt_tok}; Path=/; HttpOnly; SameSite=Lax{secure_attr}"
             except Exception:
                 set_cookie_hdr = None
             finally:
@@ -537,10 +595,66 @@ Conectando ao Jellyfin...
                 "__ERROR__": "",
             })
             return
+        if path == "/_local_auth/bridge":
+            qs = urllib.parse.parse_qs(parsed.query)
+            target = (qs.get("target") or [""])[0]
+            parsed_target = is_allowed_bridge_target(target)
+            if not parsed_target:
+                self.send_response(302)
+                self.send_header("Location", "/")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            user = parse_local_cookie(self.headers.get("Cookie", ""))
+            if not user:
+                login_redir = "/_local_auth/bridge?target=" + urllib.parse.quote(target, safe="")
+                self.send_response(302)
+                self.send_header("Location", "/_local_auth/login?redirect_uri=" + urllib.parse.quote(login_redir, safe=""))
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            target_host = (parsed_target.hostname or "").lower()
+            target_path = (parsed_target.path or "/") + (f"?{parsed_target.query}" if parsed_target.query else "")
+            tok = make_bridge_token(user, target_host)
+            cb_url = (
+                f"http://{parsed_target.netloc}/_local_auth/callback"
+                f"?token={urllib.parse.quote(tok, safe='')}"
+                f"&redirect_uri={urllib.parse.quote(safe_redirect_target(target_path), safe='')}"
+            )
+            self.send_response(302)
+            self.send_header("Location", cb_url)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        if path == "/_local_auth/callback":
+            qs = urllib.parse.parse_qs(parsed.query)
+            tok = (qs.get("token") or [""])[0]
+            redir = safe_redirect_target((qs.get("redirect_uri") or ["/"])[0])
+            req_host = (self.headers.get("Host") or "").split(":", 1)[0].lower()
+            user = parse_bridge_token(tok, req_host)
+            if not user:
+                self.send_response(302)
+                self.send_header("Location", f"http://{LOCAL_PORTAL_HOST}/_local_auth/login")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            self.send_response(302)
+            self.send_header("Set-Cookie", make_local_cookie(user))
+            self.send_header("Location", redir)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
         if path == "/_local_auth/logout":
+            req_host = (self.headers.get("Host") or "").split(":", 1)[0].lower()
+            next_loc = (
+                f"http://{LOCAL_PORTAL_HOST}/_local_auth/logout"
+                if req_host.endswith(".local") and req_host != LOCAL_PORTAL_HOST.lower()
+                else "/_local_auth/login"
+            )
             self.send_response(302)
             self.send_header("Set-Cookie", f"{LOCAL_COOKIE_NAME}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax")
-            self.send_header("Location", "/_local_auth/login")
+            self.send_header("Set-Cookie", "homelab_jf_sso=; Path=/; Max-Age=0; SameSite=Lax")
+            self.send_header("Location", next_loc)
             self.send_header("Content-Length", "0")
             self.end_headers()
             return
@@ -615,10 +729,10 @@ Conectando ao Jellyfin...
                     "__ERROR__": '<p class="error">Usuário ou senha inválidos.</p>',
                 })
                 return
-            if not is_service_allowed(user_info, "files"):
+            if not user_info:
                 self.send_file_html(403, os.path.join(BASE_DIR, "local_login.html"), {
                     "__REDIRECT_URI__": html.escape(redir, quote=True),
-                    "__ERROR__": '<p class="error">Este usuário não tem permissão para o FileBrowser.</p>',
+                    "__ERROR__": '<p class="error">Este usuário não está ativo no homelab.</p>',
                 })
                 return
             self.send_response(302)

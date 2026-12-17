@@ -55,6 +55,6 @@ Os serviços expostos no domínio público passam pelo **Tinyauth** em `hl.obert
 Exceções propositais:
 - **Home Assistant** (`home-hl`): fica fora do Tinyauth para o app do celular funcionar direto.
 - **Cockpit** (`cockpit-hl`): continua usando a autenticação própria do Linux depois do Tinyauth.
-- **FileBrowser na rede local** (`files.local`): usa uma tela de login local do próprio `homelab-admin` validando os mesmos usuários do Tinyauth.
+- **Na rede local** (`http://homelab.local/`): o portal também usa login único do `homelab-admin` com SSO automático para `files.local`, `painel.local`, `docker.local`, `cockpit.local` e `logs.local` (além do painel `/usuarios/`), deixando apenas **Jellyfin** (`jellyfin.local`) e **Home Assistant** (`home.local`) sem essa camada localmente para os aplicativos de TV/celular conectarem direto.
 
 Em `https://hl.obertobr.space/usuarios/` (restrito ao usuário `obertobr`) dá para criar, editar ou remover usuários extras sem mexer no Git (eles ficam salvos em `/etc/homelab/extra_users.json`), além de ajustar os serviços permitidos para os usuários padrão (`pai` e `amigos`). O botão sincroniza Linux, Samba, Tinyauth e as permissões de pasta no FileBrowser; quando uma conta é removida, a pasta pessoal só é apagada automaticamente se estiver vazia — se tiver arquivos, aparece listada na página para exclusão manual.

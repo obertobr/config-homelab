@@ -69,30 +69,33 @@
     const isPublic = Boolean(publicDomain) && location.hostname === publicHost;
     const isIp = /^\d+\.\d+\.\d+\.\d+$/.test(location.hostname);
 
-    if (isPublic) {
-      document.getElementById('logout-link').style.display = 'inline-block';
-      fetch('/_homelab/me')
-        .then((r) => (r.ok ? r.json() : null))
-        .then((me) => {
-          if (!me) return;
-          const pill = document.getElementById('user-pill');
-          pill.textContent = me.user;
-          pill.style.display = 'inline-block';
-          if (me.is_admin) {
-            document.getElementById('users-admin-link').style.display = 'inline-block';
-            return;
-          }
-          const allowed = new Set(me.allowed_services || []);
-          document.querySelectorAll('a.card').forEach((card) => {
-            const sub = card.getAttribute('data-subdomain');
-            const requiresAuth = card.getAttribute('data-auth') !== 'false';
-            if (sub && requiresAuth && !allowed.has(sub)) {
-              card.parentElement.style.display = 'none';
-            }
-          });
-        })
-        .catch(() => {});
+    const logoutLink = document.getElementById('logout-link');
+    if (logoutLink) {
+      logoutLink.href = isPublic ? '/logout' : '/_local_auth/logout';
+      logoutLink.style.display = 'inline-block';
     }
+
+    fetch('/_homelab/me')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((me) => {
+        if (!me) return;
+        const pill = document.getElementById('user-pill');
+        pill.textContent = me.user;
+        pill.style.display = 'inline-block';
+        if (me.is_admin) {
+          document.getElementById('users-admin-link').style.display = 'inline-block';
+          return;
+        }
+        const allowed = new Set(me.allowed_services || []);
+        document.querySelectorAll('a.card').forEach((card) => {
+          const sub = card.getAttribute('data-subdomain');
+          const requiresAuth = card.getAttribute('data-auth') !== 'false';
+          if (sub && requiresAuth && !allowed.has(sub)) {
+            card.parentElement.style.display = 'none';
+          }
+        });
+      })
+      .catch(() => {});
 
     document.querySelectorAll('a.card').forEach((el) => {
       const sub = el.getAttribute('data-subdomain');
