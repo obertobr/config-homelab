@@ -166,13 +166,14 @@
         and (homelab_jellyfin_indexed_items.json.TotalRecordCount | default(0) | int) == 0
       )
 
-- name: Aguardar Jellyfin responder após reinício de inicialização do monitoramento
+- name: Aguardar Jellyfin ficar saudável após reinício de inicialização do monitoramento
   ansible.builtin.uri:
-    url: http://127.0.0.1:8096/System/Info/Public
-    status_code: 200
+    url: http://127.0.0.1:8096/health
+    return_content: true
+    status_code: [200, 503]
   register: homelab_jellyfin_post_restart
-  until: homelab_jellyfin_post_restart.status == 200
-  retries: 30
+  until: homelab_jellyfin_post_restart.status == 200 and ('Healthy' in (homelab_jellyfin_post_restart.content | default('')))
+  retries: 40
   delay: 2
   changed_when: false
   when:
@@ -191,6 +192,10 @@
     headers:
       Authorization: 'MediaBrowser Token="{{ homelab_jellyfin_auth.json.AccessToken }}"'
     status_code: [200, 204]
+  register: homelab_jellyfin_refresh
+  until: (homelab_jellyfin_refresh.status | default(-1)) in [200, 204]
+  retries: 5
+  delay: 3
   changed_when: true
   when:
     - homelab_jellyfin_auth.status == 200
