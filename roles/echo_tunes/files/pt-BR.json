@@ -1,7 +1,7 @@
 {
   "interactionModel": {
     "languageModel": {
-      "invocationName": "minhas músicas",
+      "invocationName": "meu tunes",
       "intents": [
         {
           "name": "PlayIntent",
