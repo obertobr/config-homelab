@@ -15,5 +15,11 @@
     state: started
     enabled: true
 
+- name: Atualizar banner MOTD do Cockpit com hostname e IP atuais
+  ansible.builtin.command:
+    cmd: systemctl restart cockpit-motd.service
+  changed_when: false
+  failed_when: false
+
 - name: Configurar Beszel Hub e Agent
   ansible.builtin.include_tasks: beszel.yml

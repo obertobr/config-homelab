@@ -7,7 +7,7 @@
   ansible.builtin.lineinfile:
     path: /etc/hosts
     regexp: '^127\.0\.1\.1\s+'
-    line: "127.0.1.1 {{ homelab_hostname }}.{{ homelab_domain }} {{ homelab_hostname }}.local {{ homelab_hostname }}"
+    line: "127.0.1.1 {{ (homelab_hostname ~ '.' ~ homelab_domain) if not (homelab_domain.startswith(homelab_hostname ~ '.')) else homelab_domain }} {{ homelab_hostname }}"
 
 - name: Configurar timezone
   community.general.timezone:

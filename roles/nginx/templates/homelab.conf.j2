@@ -1,7 +1,7 @@
 server {
     listen 80 default_server;
     listen [::]:80 default_server;
-    server_name {{ homelab_hostname }}.{{ homelab_domain }} {{ homelab_hostname }} _;
+    server_name {{ homelab_domain }} {{ homelab_hostname }}.local {{ homelab_hostname }} _;
 
     root /var/www/homelab;
     index index.html;
