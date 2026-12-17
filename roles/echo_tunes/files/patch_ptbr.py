@@ -241,6 +241,77 @@ patch_file(
             1,
         ),
         (
+            '                return await self._start(\n'
+            '                    query,\n'
+            '                    state,\n'
+            '                    device,\n'
+            '                    radio_intro=name == "PlayRadioIntent",\n'
+            '                    youtube=on_youtube or name == "PlayYouTubeIntent",\n'
+            '                )',
+            '                if name == "PlayIntent" and not on_youtube:\n'
+            '                    coll_intent = _ptbr_collection(query)\n'
+            '                    if coll_intent is not None:\n'
+            '                        return await self._start_collection(coll_intent[0], coll_intent[1], state)\n'
+            '                return await self._start(\n'
+            '                    query,\n'
+            '                    state,\n'
+            '                    device,\n'
+            '                    radio_intro=name == "PlayRadioIntent",\n'
+            '                    youtube=on_youtube or name == "PlayYouTubeIntent",\n'
+            '                )',
+            1,
+        ),
+        (
+            'def _youtube_query(query: str) -> tuple[str, bool]:',
+            '_PTBR_LIKED_RE = re.compile(\n'
+            '    r"^(?:as\\s+|a\\s+|minhas?\\s+)?(?:m[uú]sicas?\\s+curtidas|curtidas|m[uú]sicas?\\s+favoritas|favoritas)$",\n'
+            '    re.IGNORECASE,\n'
+            ')\n'
+            '_PTBR_PLAYLIST_RE = re.compile(\n'
+            '    r"^(?:a\\s+|minha\\s+)?(?:play\\s*list|playlista|lista)(?:\\s+(?:chamada|de|do|da))?\\s+(.+)$",\n'
+            '    re.IGNORECASE,\n'
+            ')\n'
+            '_PTBR_MIX_MAP = {\n'
+            '    "supermix": "supermix",\n'
+            '    "super mix": "supermix",\n'
+            '    "meu supermix": "supermix",\n'
+            '    "descobertas": "discover mix",\n'
+            '    "discover mix": "discover mix",\n'
+            '    "mix descobertas": "discover mix",\n'
+            '    "mix de descobertas": "discover mix",\n'
+            '    "lancamentos": "new release mix",\n'
+            '    "lançamentos": "new release mix",\n'
+            '    "novos lancamentos": "new release mix",\n'
+            '    "novos lançamentos": "new release mix",\n'
+            '    "new release mix": "new release mix",\n'
+            '    "replay": "replay mix",\n'
+            '    "replay mix": "replay mix",\n'
+            '    "mix replay": "replay mix",\n'
+            '    "mix 1": "mix 1",\n'
+            '    "meu mix 1": "mix 1",\n'
+            '    "primeiro mix": "mix 1",\n'
+            '    "mix 2": "mix 2",\n'
+            '    "meu mix 2": "mix 2",\n'
+            '    "segundo mix": "mix 2",\n'
+            '    "mix 3": "mix 3",\n'
+            '    "meu mix 3": "mix 3",\n'
+            '    "terceiro mix": "mix 3",\n'
+            '}\n\n\n'
+            'def _ptbr_collection(query: str) -> tuple[str, dict[str, Any]] | None:\n'
+            '    q = query.strip()\n'
+            '    if _PTBR_LIKED_RE.match(q):\n'
+            '        return "PlayLikedIntent", {}\n'
+            '    m = _PTBR_PLAYLIST_RE.match(q)\n'
+            '    if m:\n'
+            '        return "PlayPlaylistIntent", {"slots": {"playlist": {"value": m.group(1).strip()}}}\n'
+            '    norm = re.sub(r"^(?:o\\s+|meu\\s+)+", "", q.lower()).strip()\n'
+            '    if norm in _PTBR_MIX_MAP:\n'
+            '        return "PlayMixIntent", {"slots": {"mix": {"value": _PTBR_MIX_MAP[norm]}}}\n'
+            '    return None\n\n\n'
+            'def _youtube_query(query: str) -> tuple[str, bool]:',
+            1,
+        ),
+        (
             '_ON_YOUTUBE = re.compile(r"\\s*\\b(?:on|from|in|using|via|off)\\s+(?:the\\s+)?you\\s?tube\\.?$", re.I)',
             '_ON_YOUTUBE = re.compile(r"\\s*\\b(?:on|from|in|using|via|off|no|do|da|pelo|via)\\s+(?:the\\s+|o\\s+)?you\\s?tube\\.?$", re.I)',
             1,
